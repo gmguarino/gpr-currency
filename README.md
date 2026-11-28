@@ -1,6 +1,6 @@
 # gpr-currency
 
-How often, and in what tone, does China's *People's Daily* (人民日报) talk about the United States? This repo downloads the newspaper's archive from 2010 onwards, counts mentions of the USA and related entities (presidents, Congress, the Fed, …) per month and per article, and presents the result in a self-contained HTML dashboard. A sentiment-scoring benchmark with local Qwen models is in progress.
+How often, and in what tone, does China's *People's Daily* (人民日报) talk about the United States? This repo downloads the newspaper's archive from 2010 onwards, counts mentions of the USA and related entities (presidents, Congress, the Fed, …) per month and per article, and presents the result in a self-contained HTML dashboard. On top of the counts it builds a geopolitical-risk (GPR) index for the USA: a risk-keyword filter followed by a language-model grade of each remaining article (see [Geopolitical risk index](#geopolitical-risk-gpr-index)), with a complementary sanction-risk index. The earlier stance-scoring pipeline is kept as legacy.
 
 ## Contents
 
@@ -10,7 +10,8 @@ How often, and in what tone, does China's *People's Daily* (人民日报) talk a
 - [The scripts](#the-scripts)
 - [Outputs](#outputs)
 - [The dashboard](#the-dashboard)
-- [The scoring scale](#the-scoring-scale)
+- [Geopolitical risk index](#geopolitical-risk-gpr-index)
+- [The scoring scale (legacy stance pipeline)](#the-scoring-scale-legacy-stance-pipeline)
 - [Reviewing the scores with a second pass](#reviewing-the-scores-with-a-second-pass)
 - [Arbitrating disagreements (third pass)](#arbitrating-disagreements-third-pass)
 - [Customising](#customising)
@@ -48,11 +49,13 @@ uv run python scripts/download_data.py          # 1. download 2010+ articles   (
 uv run python scripts/monthly_usa_mentions.py   # 2. monthly counts            (~1.5 min)
 uv run python scripts/article_usa_mentions.py   # 3. per-article flags         (~1.5 min)
 uv run python scripts/export_aliases.py         # 4. alias glossary (EN/ZH)    (instant)
+#    optional GPR index (stage 1 here, stage 2 needs a model server): see the GPR section
+#    uv run python scripts/gpr_candidates.py / score_gpr.py / gpr_aggregates.py / weekly_aggregates.py
 uv run python scripts/build_dashboard.py        # 5. build the HTML dashboard  (instant)
 open docs/usa_mentions_dashboard.html           # 6. view it (macOS; otherwise open the file in a browser)
 ```
 
-Steps 2 and 3 are independent of each other; both only need step 1. Step 5 needs step 2 and the events file in `reference/`.
+Steps 2 and 3 are independent of each other; both only need step 1. Step 5 needs step 2.
 
 ## The scripts
 
@@ -98,7 +101,7 @@ uv run python scripts/export_aliases.py
 
 ### `build_dashboard.py`: HTML dashboard
 
-Embeds the monthly CSV and `reference/sanctions_events.csv` into `scripts/dashboard_template.html` and writes the standalone `docs/usa_mentions_dashboard.html` (no server, libraries or network needed). If `data/processed/sentiment_monthly.csv` exists (from `score_sentiment.py`) it is merged in too, adding the **Sentiment (1–5)**, **Share unfavourable** and **Share favourable** views and a mean-sentiment tile (without a sentiment file those views are simply absent). The sentiment file defaults to `sentiment_final_monthly.csv` (final scores after the review and arbitration passes) if it exists, otherwise `sentiment_monthly.csv` (first pass); `--sentiment PATH` overrides this. If `data/processed/usa_mentions_weekly.csv` exists (from `weekly_aggregates.py`; `--weekly PATH` to override) the dashboard also gets a **Monthly / Weekly** toggle; run `weekly_aggregates.py` before `build_dashboard.py` so both use the same sentiment scores. Rolling averages are weighted by the number of articles scored. Re-run it whenever the monthly CSV, the events file or the template changes. **Edit the template, not the generated HTML.**
+Embeds the monthly CSV (and the weekly and GPR data) into `scripts/dashboard_template.html` and writes the standalone `docs/usa_mentions_dashboard.html` (no server, libraries or network needed). If `data/processed/gpr_monthly.csv` exists (from `gpr_aggregates.py`; `--gpr-monthly PATH` to override) it is merged in, adding the **GPR (all articles)**, **GPR (USA articles)**, **Share high risk**, **Sanction risk (all articles)**, **Sanction risk (USA articles)** and **Share sanctions imposed** views and GPR and sanction tiles (without it those views are simply absent). If `data/processed/usa_mentions_weekly.csv` exists (from `weekly_aggregates.py`; `--weekly PATH` to override) the dashboard also gets a **Monthly / Weekly** toggle, with the weekly GPR sums from `gpr_weekly.csv` (`--gpr-weekly`). The indices are ratios of sums, so rolling averages are exact. Re-run it whenever the monthly CSV, the events file or the template changes. **Edit the template, not the generated HTML.**
 
 ```bash
 uv run python scripts/build_dashboard.py
@@ -107,13 +110,13 @@ uv run python scripts/build_dashboard.py --csv data/processed/usa_mentions_month
 
 ### `weekly_aggregates.py`: weekly aggregation
 
-Groups the existing per-article files by week (Monday start, `week_start` column) into `data/processed/usa_mentions_weekly.csv`, **without re-reading the raw data or re-running any model** (a few seconds). It reads `usa_mentions_articles.csv` and the sentiment scores: `--sentiment auto` (default) uses `sentiment_final.csv` if it exists (after the review and arbitration passes), otherwise `sentiment_scores.csv`; `first`, `final` and `none` force a choice.
+Groups the existing per-article files by week (Monday start, `week_start` column) into `data/processed/usa_mentions_weekly.csv`, **without re-reading the raw data or re-running any model** (a few seconds). It reads `usa_mentions_articles.csv` only; the weekly GPR sums come from `gpr_aggregates.py`.
 
 ```bash
 uv run python scripts/weekly_aggregates.py
 ```
 
-Columns: `articles_total`, `articles_any_usa`, `share_any_usa`, `share_alias_mentions`, `articles_<entity>`, `total_mentions` (all entities together; per-entity raw mentions exist only in the monthly file), and `articles_scored`, `mean_sentiment`, `share_negative`, `share_positive`. The first and last weeks are partial (the data starts on a Friday and ends on a Wednesday). Weekly sentiment rests on a median of about 39 scored articles (as few as 3), so it is noisier than monthly; consider a moving average. The dashboard is still monthly.
+Columns: `articles_total`, `articles_any_usa`, `share_any_usa`, `share_alias_mentions`, `articles_<entity>`, `total_mentions` (all entities together; per-entity raw mentions exist only in the monthly file). The first and last weeks are partial (the data starts on a Friday and ends on a Wednesday).
 
 ### `usa_mentions.py`: shared module (not run directly)
 
@@ -131,9 +134,12 @@ Everything under `data/` is generated and git-ignored; regenerate it with the co
 |---|---|
 | `data/raw/YYYY.jsonl.gz` | Downloaded articles, one file per year |
 | `data/processed/usa_mentions_monthly.csv` | One row per month (see columns below) |
-| `data/processed/usa_mentions_weekly.csv` | One row per week: mention counts and sentiment, see `weekly_aggregates.py` |
+| `data/processed/usa_mentions_weekly.csv` | One row per week: mention counts, see `weekly_aggregates.py` |
+| `data/processed/gpr_candidates.csv`, `gpr_inputs.jsonl` | Stage 1: every USA-mentioning article with its risk keywords and a `candidate` flag; the excerpts of the candidates |
+| `data/processed/gpr_scores.jsonl/.csv`, `gpr_monthly.csv`, `gpr_weekly.csv` | Stage 2 model scores (GPR and sanction, 0-4) and their monthly/weekly sums |
 | `data/processed/usa_mentions_articles.csv` | One row per article: `article_id`, `date`, `title`, `mentions_usa` (True/False), `entities` (`;`-separated), `total_mentions` |
 | `data/processed/sentiment_*.csv/.jsonl` | Sentiment scores, monthly summary, reviews, arbitrations and final scores, see [Scoring](#scoring-sentiment-with-a-model-server) and [Reviewing](#reviewing-the-scores-with-a-second-pass) |
+| `docs/risk_keywords.csv` | Glossary of the risk keywords: `category`, `pattern`, `english` (committed) |
 | `docs/entity_aliases.csv` | Glossary: `entity`, `pattern` (regex), `english` (committed) |
 | `docs/usa_mentions_dashboard.html` | The dashboard (committed) |
 
@@ -153,12 +159,37 @@ Open `docs/usa_mentions_dashboard.html` in any browser. It supports light and da
 
 - **Date range** (top): All years, Last 10, 5 or 3 years. Every number and chart follows it.
 - **Summary tiles**: share of articles mentioning the USA, article counts, raw mentions, peak month.
-- **Main chart**: monthly values in grey with a 3-month moving average in blue. Switch the metric with the buttons: *Share (any entity)*, *Articles*, *Share (USA aliases)*, *Raw mentions*. Darker vertical lines mark presidential transitions. Hover a month for values; the left/right arrow keys also work after focusing the chart.
-- **Sanctions-related events**: each event in `reference/sanctions_events.csv` appears as a thin vertical line with a dot on the baseline. Hover that month to read the event text. They are also listed in a table below the chart. Events dated after the last month of data are listed in grey but not plotted.
+- **Main chart**: monthly values in grey with a 3-month moving average in blue. Switch the metric with the buttons: *Share (any entity)*, *Articles*, *Share (USA aliases)*, *Raw mentions*, and, when the GPR files exist, *GPR (all articles)*, *GPR (USA articles)*, *Share high risk*, *Sanction risk (all articles)*, *Sanction risk (USA articles)* and *Share sanctions imposed*. Thin vertical lines mark presidential transitions. Hover a month for values; the left/right arrow keys also work after focusing the chart.
+- **Volatility shading**: the chart background is shaded wherever a period's value of the selected metric is at least 1.5 standard deviations away from the mean of the previous 12 months (52 weeks in the weekly view); the shade deepens from 1.5 to 3 standard deviations, in either direction. The first year has no baseline and is not shaded. Hover a shaded period to read its deviation in σ. It is computed in the browser from the displayed series (`zScores`, `Z_MIN` in `scripts/dashboard_template.html`), so it follows the metric you select.
 - **Named people and institutions**: small charts of articles per month for the president/White House, Obama, Trump, Biden, Congress and the Fed (each has its own vertical scale).
 - **Table view**: a collapsible table of the selected range.
 
 The moving-average window is set in `setGran` in `scripts/dashboard_template.html` (3 months, 4 weeks). The **Aggregation** toggle switches the whole dashboard between monthly and weekly data; in the weekly view the date ranges, event lines, tooltips and tables all use weeks (starting Monday), and the *Raw mentions* metric is hidden because per-entity raw mentions exist only in the monthly file.
+
+## Geopolitical risk (GPR) index
+
+Two complementary indices, geopolitical risk and sanction risk involving the USA as conveyed by the newspaper, built like the AI-GPR index of Iacoviello and Tong ([paper](https://www.matteoiacoviello.com/research_files/AI_GPR_PAPER.pdf)) on top of Caldara and Iacoviello's keyword GPR: a cheap keyword filter first, then a language model grades only the articles that pass.
+
+1. **Stage 1, keywords** (`gpr_candidates.py`, no model, ~6 min): an article is a *candidate* if it mentions the USA (any tracked entity) and a risk keyword (sanctions, tariffs, export controls, war, military, Taiwan Strait, South China Sea, confrontation, containment, interference, …; `RISK_KEYWORDS` in `scripts/gpr_common.py`, translations in `docs/risk_keywords.csv`) within `--proximity` characters (default 100; 0 = anywhere in the article). About 31% of the 32.5k USA-mentioning articles pass at the default; a keyword anywhere would keep 46%. Candidates are written with their excerpts to `gpr_inputs.jsonl`.
+2. **Stage 2, model** (`score_gpr.py`): grades each candidate twice in one call, so the sanction index costs no extra GPU time: a **geopolitical risk** score 0 to 4 (0 none, 1 minor friction, 2 concrete dispute or threat, 3 measures in force or escalation, 4 imminent or active conflict) and a **sanction risk** score 0 to 4 (0 no sanctions content, 1 mentioned, 2 threatened or under investigation, 3 imposed or retaliation, 4 sweeping or escalating, e.g. a tariff war or sanctions on major firms), plus a category and a short reason. The risk need not involve China, but a mere keyword in another context scores 0. Resumable, same options as the old scorer, plus `--wait [MINUTES]` (default 30) which polls the API until it answers, so you can start the client before the tunnel is up or the model has finished loading; prompt in `scripts/gpr_common.py` (`PROMPT_VERSION = "gpr-v2"`: bump it and rescore whenever the wording changes; the script refuses to resume on results from another version). Articles that fail stage 1 count as 0.
+3. **Aggregation** (`gpr_aggregates.py`, seconds): per month and per week, the number of scored candidates, the sums of their GPR and sanction scores and the number of articles scored 3 or 4 on each. The dashboard computes from the sums, per 100 articles: **GPR (all articles)** = score sum ÷ all articles (frequency × severity) and **GPR (USA articles)** = score sum ÷ USA-mentioning articles (risk intensity of the coverage of the USA), the same two for **Sanction risk**, and the shares of articles with a high GPR (**Share high risk**) and with sanctions imposed or sweeping (**Share sanctions imposed**).
+
+```bash
+uv run python scripts/gpr_candidates.py --recall-sample 200   # stage 1 (also draws 200 non-candidates for the recall check)
+# start the model server (see the GPU section), then:
+uv run python scripts/score_gpr.py --limit 100                # smoke test; then without --limit for all ~10k candidates
+uv run python scripts/gpr_aggregates.py
+uv run python scripts/weekly_aggregates.py && uv run python scripts/build_dashboard.py
+```
+
+**Recall check of the keyword filter**: score the sample of non-candidates and see how many get a risk of 2 or more; if more than a few percent, widen `RISK_KEYWORDS`.
+
+```bash
+uv run python scripts/score_gpr.py --inputs data/processed/gpr_recall_sample.jsonl \
+    --out data/processed/gpr_recall_scores.jsonl --csv-out data/processed/gpr_recall_scores.csv
+```
+
+The GPU deployment below applies unchanged (run `score_gpr.py` instead of `score_sentiment.py`; there are no review/arbitration passes for GPR yet). The scores are model estimates; no hand-labelled validation exists yet.
 
 ## Customising
 
@@ -173,13 +204,13 @@ uv run python scripts/build_dashboard.py
 
 Be careful with single-character 美 compounds, which can match unrelated words (完美, 精美, 中美洲, 美中不足). Guards for these are in the file; test new aliases against such cases.
 
-**Events.** Edit `reference/sanctions_events.csv` (columns `date` as `YYYY-MM-DD`, `category`, `description`), then re-run `build_dashboard.py`. Categories (A–D) are shown as plain letters.
+**Events.** The sanctions-events timeline in `reference/sanctions_events.csv` is no longer shown on the dashboard (the volatility shading replaced it); the file is kept for reference.
 
 **Time range.** Use `download_data.py --start-year`, then re-run steps 2–5.
 
 ## Sentiment benchmark
 
-`scripts/sentiment_benchmark.py` compares local Qwen models (via Ollama) on scoring the stance of an article towards the United States in the commercial and sanctions context, from 1 (confrontation) to 5 (strong cooperation); see [The scoring scale](#the-scoring-scale). It reports seconds per article, prompt and generation speed, a projected time for the whole corpus, and how much the models agree. It is a speed and agreement benchmark; it does not yet compute scores for the whole corpus.
+`scripts/sentiment_benchmark.py` compares local Qwen models (via Ollama) on scoring the stance of an article towards the United States in the commercial and sanctions context, from 1 (confrontation) to 5 (strong cooperation); see [The scoring scale](#the-scoring-scale-legacy-stance-pipeline). It reports seconds per article, prompt and generation speed, a projected time for the whole corpus, and how much the models agree. It is a speed and agreement benchmark; it does not yet compute scores for the whole corpus.
 
 Prerequisites: steps 1 and 3 of the quick start, plus Ollama running with the models pulled:
 
@@ -292,7 +323,9 @@ GPU instances are billed per minute while they exist. When the run has finished 
 
 Qwen3.5 has a thinking mode; the client switches it off with `chat_template_kwargs` on every request (the `test` command does too). To expose the server publicly instead of tunnelling, set `BIND=0.0.0.0` **and** `VLLM_API_KEY` (not recommended).
 
-## The scoring scale
+## The scoring scale (legacy stance pipeline)
+
+> **Legacy.** The stance pipeline below (relevance + 1-5 view of the US, with review and arbitration passes) has been replaced by the [GPR index](#geopolitical-risk-gpr-index) and is no longer used by the dashboard. Its scripts are kept for reference.
 
 The study is about sanctions and economic relations between China and the United States, so the models do not rate generic positive/negative tone. For every article they decide **two things**, using the wording in `scripts/sentiment_common.py` (`FOCUS`, `RELEVANCE`, `SCALE`, `JUDGE`):
 
@@ -324,7 +357,7 @@ If you edit the wording or a schema, bump `PROMPT_VERSION`. `sentiment_inputs.js
 
 ## Scoring sentiment with a model server
 
-`scripts/score_sentiment.py` scores every USA-mentioning article (about 32.5k) from 1 (confrontation) to 5 (strong cooperation), see [The scoring scale](#the-scoring-scale), with an OpenAI-compatible server such as the vLLM server from [Cloud GPU deployment](#cloud-gpu-deployment-scaleway). It uses the same prompt as the benchmark (`scripts/sentiment_common.py`) and sends each article's excerpt (from before the first to after the last mention), keeping many requests in flight so vLLM batches them.
+`scripts/score_sentiment.py` scores every USA-mentioning article (about 32.5k) from 1 (confrontation) to 5 (strong cooperation), see [The scoring scale](#the-scoring-scale-legacy-stance-pipeline), with an OpenAI-compatible server such as the vLLM server from [Cloud GPU deployment](#cloud-gpu-deployment-scaleway). It uses the same prompt as the benchmark (`scripts/sentiment_common.py`) and sends each article's excerpt (from before the first to after the last mention), keeping many requests in flight so vLLM batches them.
 
 ```bash
 uv run python scripts/score_sentiment.py --limit 20       # smoke test on 20 articles
@@ -386,15 +419,20 @@ scripts/
   monthly_usa_mentions.py                  monthly CSV
   article_usa_mentions.py                  per-article CSV
   export_aliases.py                        alias glossary with English translations
+  gpr_common.py                            GPR risk keywords (stage 1) and the 0-4 risk prompt (stage 2)
+  gpr_candidates.py                        stage 1: keyword filter -> candidates and excerpts
+  score_gpr.py                             stage 2: batch GPR scoring against a vLLM/OpenAI-compatible server
+  gpr_aggregates.py                        monthly/weekly GPR sums from the scores
+  export_risk_keywords.py                  risk keyword glossary with English translations
   build_dashboard.py, dashboard_template.html   dashboard builder and its template
-  sentiment_benchmark.py                   local-LLM sentiment benchmark
+  sentiment_benchmark.py                   (legacy) local-LLM sentiment benchmark
   sentiment_common.py                      shared sentiment prompt and JSON schema
   score_sentiment.py                       batch sentiment scoring against a vLLM/OpenAI-compatible server
-  weekly_aggregates.py                     weekly counts and sentiment from the per-article CSVs
+  weekly_aggregates.py                     weekly counts from the per-article CSV
   review_sentiment.py                      second pass: a model agrees/disagrees with each score and says why
   arbitrate_sentiment.py                   third pass: an arbiter settles disagreements and gives the final score
 deploy/                                    cloud-init.yaml + serve_vllm.sh for a Scaleway GPU box
-reference/sanctions_events.csv             hand-maintained events timeline
+reference/sanctions_events.csv             hand-maintained events timeline (not shown on the dashboard any more)
 docs/                                      committed outputs: dashboard and alias glossary
 data/                                      downloaded and generated data (git-ignored)
 ```

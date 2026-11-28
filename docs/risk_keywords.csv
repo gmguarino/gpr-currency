@@ -1,0 +1,47 @@
+﻿category,pattern,english
+sanctions_trade,制裁,sanctions
+sanctions_trade,关税,tariffs
+sanctions_trade,出口管制,export controls
+sanctions_trade,实体清单,Entity List (US export blacklist)
+sanctions_trade,贸易战,trade war
+sanctions_trade,贸易摩擦,trade friction / trade dispute
+sanctions_trade,贸易保护主义|贸易壁垒,protectionism / trade barriers
+sanctions_trade,脱钩|断供,decoupling / cutting off supply
+sanctions_trade,封锁|禁运,blockade / embargo
+sanctions_trade,禁令,ban / prohibition
+sanctions_trade,反倾销|反补贴|双反,anti-dumping / countervailing duties
+sanctions_trade,301调查|301条款,Section 301 investigation
+sanctions_trade,长臂管辖,long-arm jurisdiction
+sanctions_trade,黑名单|冻结资产,blacklist / asset freeze
+military_security,战争,war
+military_security,军事,military
+military_security,军演|演习,military exercise / drill
+military_security,航母|航空母舰,aircraft carrier
+military_security,台海|台湾海峡,Taiwan Strait
+military_security,南海,South China Sea
+military_security,导弹|核武|核威慑,missiles / nuclear weapons / nuclear deterrence
+military_security,冲突,conflict / clash
+military_security,军售|军备,arms sales / armaments
+military_security,驻军|轰炸|空袭,troop deployment / bombing / air strike
+military_security,战略竞争|战略遏制,strategic competition / strategic containment
+military_security,间谍|窃密,espionage / theft of secrets
+tension_diplomacy,对抗,confrontation
+tension_diplomacy,遏制|围堵,containment
+tension_diplomacy,打压,suppression / crackdown (on China)
+tension_diplomacy,施压,pressure
+tension_diplomacy,威胁,threat
+tension_diplomacy,干涉|干预|内政,interference / intervention / internal affairs
+tension_diplomacy,摩擦|分歧,friction / differences
+tension_diplomacy,(?:局势|关系|形势)紧张|紧张(?:局势|关系|形势),tense situation / strained relations
+tension_diplomacy,冷战,Cold War
+tension_diplomacy,霸权|霸凌|霸道,hegemony / bullying
+tension_diplomacy,挑衅|抹黑|敌视,provocation / smearing / hostility
+tension_diplomacy,单边主义,unilateralism
+tension_diplomacy,强烈不满|严正交涉|坚决反对|严正立场,strong dissatisfaction / representations / firm opposition
+financial,汇率操纵,currency manipulation
+financial,美元霸权,dollar hegemony
+financial,金融战|货币战争|金融制裁,financial war / currency war / financial sanctions
+financial,债务上限|债务违约|主权债务,debt ceiling / default / sovereign debt
+cyber_tech,网络攻击|黑客|网络间谍,cyber attack / hackers / cyber espionage
+cyber_tech,芯片禁令|芯片封锁|技术封锁,chip ban / chip blockade / technology blockade
+cyber_tech,国家安全审查|安全审查,national security review

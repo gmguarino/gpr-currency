@@ -146,17 +146,19 @@ def count_mentions(title: str, text: str) -> dict[str, int]:
 _SENTENCE_END = re.compile(r"[。！？!?\n]")
 
 
-def mention_window(text: str, context: int = 1, max_chars: int | None = None) -> str:
+def mention_window(text: str, context: int = 1, max_chars: int | None = None,
+                   patterns: "list[re.Pattern[str]] | None" = None) -> str:
     """Excerpt of ``text`` from before the first entity mention to after the last.
 
     The excerpt starts at the beginning of the sentence containing the first mention and
     ends at the end of the sentence containing the last mention, widened by ``context``
     extra sentences on each side. If nothing matches (e.g. the mention is only in the
     title) the start of the text is returned. ``max_chars`` caps the length (the end is cut).
-    The text is NFKC-normalised, as in ``count_mentions``.
+    The text is NFKC-normalised, as in ``count_mentions``. ``patterns`` replaces the entity
+    patterns (e.g. entities plus risk keywords, see gpr_candidates.py).
     """
     content = unicodedata.normalize("NFKC", text)
-    spans = [m.span() for p in ENTITIES.values() for m in p.finditer(content)]
+    spans = [m.span() for p in (patterns or ENTITIES.values()) for m in p.finditer(content)]
     if not spans:
         window = content
     else:
