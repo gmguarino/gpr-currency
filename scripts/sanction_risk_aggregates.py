@@ -1,0 +1,101 @@
+"""Aggregate the per-article R^US classifications by month and by week (nothing is rescored, no model needed).
+
+Reads data/processed/sanction_risk_scores.csv and usa_mentions_monthly.csv / _weekly.csv (for articles_total = |D_t|)
+and writes sanction_risk_monthly.csv and sanction_risk_weekly.csv. See sanction_risk_common.py for the definition:
+  tau = threat/3 (x lambda for third-country-lesson articles), v = max type weight x scope multiplier
+  F = sum tau / |D|,  I = sum tau v / sum tau,  P = 1 - exp(-kappa F),  R = P x I   (and the same, financial types only: *_fin)
+Relevant articles count when their target is china/china_camp or they are third-country lessons; Chinese counter-sanctions
+(target none) are excluded.
+
+Window-additive columns are written (n_relevant, n_threat0..3, sum_tau_*, sum_tau_v_*, articles_total) so rolling
+averages stay exact (ratio of window sums). The *_direct / *_lesson split lets you change lambda from the CSV:
+sum_tau = sum_tau_direct + lambda x sum_tau_lesson (same for the other sums). Weeks start on Monday.
+
+Usage: uv run python scripts/sanction_risk_aggregates.py [--kappa 1] [--lambda-third 0.5] [--no-scope]
+"""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from sanction_risk_common import DIRECT_TARGETS, fin_severity, severity, tau
+from weekly_aggregates import week_start
+
+PROC = Path("data/processed")
+SUMS = ["sum_tau", "sum_tau_v", "sum_tau_fin", "sum_tau_v_fin"]
+
+
+def prepare(df: pd.DataFrame, use_scope: bool = True) -> pd.DataFrame:
+    """Keep the articles that enter R^US and add their tau, tau*v and financial counterparts (lambda not applied)."""
+    d = df.copy()
+    d["types"] = d["types"].fillna("").apply(lambda s: [t for t in str(s).split(";") if t])
+    d["scope"] = d["scope"].where(d["scope"].notna(), None)
+    for c in ("relevant", "third_country_lesson"):
+        d[c] = d[c].astype(str).str.lower().eq("true")
+    d = d[d["relevant"] & (d["target"].isin(DIRECT_TARGETS) | d["third_country_lesson"])].copy()
+    d["tau"] = d["threat"].astype(int).map(tau)
+    v = [severity(t, s, use_scope) for t, s in zip(d["types"], d["scope"])]
+    vf = [fin_severity(t, s, use_scope) for t, s in zip(d["types"], d["scope"])]
+    d["tau_v"] = d["tau"] * v
+    d["tau_fin"] = np.where(np.array(vf) > 0, d["tau"], 0.0)
+    d["tau_v_fin"] = d["tau"] * vf
+    return d
+
+
+def aggregate(d: pd.DataFrame, key: str, totals: pd.Series, kappa: float = 1.0, lam: float = 0.5) -> pd.DataFrame:
+    """Per-period sums and ratios. ``d`` comes from ``prepare``; ``totals`` is articles_total indexed by period."""
+    out = pd.DataFrame(index=totals.index)
+    out.index.name = key
+    out["articles_total"] = totals
+    out["n_relevant"] = d.groupby(key).size()
+    for k in range(4):
+        out[f"n_threat{k}"] = d[d["threat"] == k].groupby(key).size()
+    for part, mask in (("direct", ~d["third_country_lesson"]), ("lesson", d["third_country_lesson"])):
+        g = d[mask].groupby(key)
+        for name, col in (("sum_tau", "tau"), ("sum_tau_v", "tau_v"), ("sum_tau_fin", "tau_fin"), ("sum_tau_v_fin", "tau_v_fin")):
+            out[f"{name}_{part}"] = g[col].sum()
+    out = out.fillna(0)
+    for s in SUMS:
+        out[s] = out[f"{s}_direct"] + lam * out[f"{s}_lesson"]
+    for suffix in ("", "_fin"):
+        tau_sum, tv_sum = out[f"sum_tau{suffix}"], out[f"sum_tau_v{suffix}"]
+        f = tau_sum / out["articles_total"]
+        i = tv_sum / tau_sum.where(tau_sum > 0)  # NaN when no threat in the period
+        p = 1 - np.exp(-kappa * f)
+        out[f"F{suffix}"], out[f"I{suffix}"], out[f"P{suffix}"], out[f"R{suffix}"] = f, i, p, p * i
+    int_cols = ["articles_total", "n_relevant", *(f"n_threat{k}" for k in range(4))]
+    out[int_cols] = out[int_cols].astype(int)
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--scores", type=Path, default=PROC / "sanction_risk_scores.csv")
+    ap.add_argument("--monthly", type=Path, default=PROC / "usa_mentions_monthly.csv", help="article counts (articles_total)")
+    ap.add_argument("--weekly", type=Path, default=PROC / "usa_mentions_weekly.csv")
+    ap.add_argument("--monthly-out", type=Path, default=PROC / "sanction_risk_monthly.csv")
+    ap.add_argument("--weekly-out", type=Path, default=PROC / "sanction_risk_weekly.csv")
+    ap.add_argument("--kappa", type=float, default=1.0, help="P = 1 - exp(-kappa F)")
+    ap.add_argument("--lambda-third", type=float, default=0.5, help="weight of third-country-lesson articles")
+    ap.add_argument("--no-scope", action="store_true", help="ignore the scope multiplier (v = type weight)")
+    a = ap.parse_args()
+    for path in (a.scores, a.monthly):
+        if not path.exists():
+            raise SystemExit(f"{path} not found: run scripts/score_sanction_risk.py / monthly_usa_mentions.py first.")
+    d = prepare(pd.read_csv(a.scores), use_scope=not a.no_scope)
+    d["month"] = d["date"].str[:7]
+    d["week_start"] = week_start(d["date"])
+    monthly = aggregate(d, "month", pd.read_csv(a.monthly).set_index("month")["articles_total"], a.kappa, a.lambda_third)
+    monthly.to_csv(a.monthly_out)
+    msg = f"{len(d)} relevant articles (lambda {a.lambda_third}, kappa {a.kappa}). Wrote {a.monthly_out} ({len(monthly)} months)"
+    if a.weekly.exists():
+        weekly = aggregate(d, "week_start", pd.read_csv(a.weekly).set_index("week_start")["articles_total"], a.kappa, a.lambda_third)
+        weekly.to_csv(a.weekly_out)
+        msg += f" and {a.weekly_out} ({len(weekly)} weeks)"
+    print(msg)
+
+
+if __name__ == "__main__":
+    main()

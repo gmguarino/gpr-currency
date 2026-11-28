@@ -14,6 +14,7 @@ How often, and in what tone, does China's *People's Daily* (人民日报) talk a
 - [The scoring scale (legacy stance pipeline)](#the-scoring-scale-legacy-stance-pipeline)
 - [Reviewing the scores with a second pass](#reviewing-the-scores-with-a-second-pass)
 - [Arbitrating disagreements (third pass)](#arbitrating-disagreements-third-pass)
+- [R^US sanction-risk index](#rus-sanction-risk-index)
 - [Customising](#customising)
 - [Sentiment benchmark](#sentiment-benchmark)
 - [Cloud GPU deployment (Scaleway)](#cloud-gpu-deployment-scaleway)
@@ -190,6 +191,50 @@ uv run python scripts/score_gpr.py --inputs data/processed/gpr_recall_sample.jso
 ```
 
 The GPU deployment below applies unchanged (run `score_gpr.py` instead of `score_sentiment.py`; there are no review/arbitration passes for GPR yet). The scores are model estimates; no hand-labelled validation exists yet.
+
+## R^US sanction-risk index
+
+R^US measures China's **perceived risk of being sanctioned by the US and its allies**, as conveyed by People's Daily. It is built only from the text (no parameter of any currency model enters it), so it can validate such a model. It is separate from the "sanction risk" metrics of the GPR index above.
+
+**Definition.** For each month (or week) *t*, D = all articles (`articles_total`) and S = relevant articles: measures by the US or its allies (EU, UK, Japan, Australia, Canada, South Korea, NATO, G7) whose target is China, Chinese entities or the China camp (Russia, Iran, North Korea...), or a *third-country lesson* (sanctions on a third country, e.g. the 2022 Russian reserve freeze, that the article explicitly links to China's exposure). Chinese counter-sanctions (反制裁, 不可靠实体清单) are excluded. Each article in S gets:
+
+- a **threat** level 0-3 from the model, mapped to tau = threat/3 in code (`THREAT_TO_TAU`): 0 historical or no implication for China; 1 generic mention or condemnation of sanctions in principle; 2 explicit threat, proposal, bill or investigation against China; 3 new measures announced, taking effect or imminent. Lesson articles have their tau multiplied by lambda (`--lambda-third`, default 0.5); for them threat, types and scope describe the measure on the third country;
+- a **severity** v = largest type weight x scope multiplier, from the types the model lists. Weights live in `sanction_risk_common.py` (change them and re-aggregate; no rescoring):
+
+| type | weight | scope | multiplier |
+|---|---|---|---|
+| `financial_freeze` (reserve/asset freeze, SWIFT cut-off) | 1.0 | `firm` | 0.5 |
+| `financial_blocking` (blocking/secondary sanctions on major banks) | 0.8 | `sector` | 0.8 |
+| `tech_export` (export controls, Entity List, chip bans) | 0.5 | `economy` (also if missing) | 1.0 |
+| `investment` (investment bans, delistings, military-company lists) | 0.4 | | |
+| `tariff` (incl. anti-dumping / countervailing duties) | 0.3 | | |
+| `individual`, `other` | 0.1 | | |
+
+Then, per period: `F = sum(tau) / |D|` (fear), `I = sum(tau v) / sum(tau)` (fear-weighted severity; empty when `sum(tau) = 0`), `P = 1 - exp(-kappa F)` (`--kappa`, default 1), **`R = P x I`**. The **financial sub-index** `R_fin` is the same restricted to `financial_freeze` and `financial_blocking` (tau counts only for articles with such a type, v uses only those types; lesson articles count). The model never grades the harm: severity comes from the *type* of measure, and articles about China's responses (人民币国际化, 去美元化, 自主可控) do not raise the score unless they describe a US measure. `impact_downplayed` is recorded for analysis only.
+
+The CSVs hold the window-additive sums (`n_relevant`, `n_threat0..3`, `sum_tau`, `sum_tau_v`, `sum_tau_fin`, `sum_tau_v_fin`, `articles_total`) as well as `F, I, P, R` and `*_fin`, so rolling averages are ratios of window sums. The sums are also split into `*_direct` and `*_lesson`: `sum_tau = sum_tau_direct + lambda x sum_tau_lesson`, so lambda can be changed from the CSV.
+
+**Run order** (from the laptop: the repo and `data/` are local; the GPU box only serves the model through the SSH tunnel `ssh -N -L 8000:localhost:8000 ubuntu@<ip>`). Stage 1 (`gpr_candidates.py`) is reused unchanged: articles whose risk categories include `sanctions_trade` or `financial` (about 3.6k of the 10k candidates) go to the model.
+
+```bash
+uv run python scripts/score_sanction_risk.py --limit 20 --wait     # smoke test; --wait waits for the tunnel/server
+uv run python scripts/score_sanction_risk.py --wait                # all selected candidates, resumable
+uv run python scripts/sanction_risk_aggregates.py                  # -> sanction_risk_monthly.csv / _weekly.csv
+uv run python scripts/sanction_risk_aggregates.py --kappa 2 --lambda-third 0.3 --no-scope   # variants, no model needed
+uv run python scripts/sanction_risk_events.py                      # R and R_fin around the events of reference/sanctions_events.csv and 2022-02/03
+```
+
+`score_sanction_risk.py` takes the same options as `score_gpr.py` (`--base-url --model --concurrency --limit --wait --extra-body --inputs --out --csv-out --summary-only`) plus `--categories` (stage-1 categories to score). Prompt wording, schema and `SANCTION_RISK_PROMPT_VERSION = "srus-v1"` are in `sanction_risk_common.py`; the version is stored with every result and the script refuses to resume on another one (bump it after any prompt/schema change and move old `sanction_risk_*` files aside). The event check also prints the correlation of R with the GPR-pipeline sanction index when `gpr_monthly.csv` exists. The dashboard does not show R^US yet.
+
+**Validating the classifier by hand** (all local, no model needed):
+
+```bash
+uv run python scripts/sanction_risk_label_sample.py            # stratified sample (400, seed 42) -> data/processed/sanction_risk_label_sample.csv
+# fill in relevant (true/false), threat (0-3), types (';'-separated), scope (firm/sector/economy); model answers are withheld
+uv run python scripts/sanction_risk_label_sample.py --evaluate # accuracy, Cohen's kappa for threat, per-type precision/recall
+```
+
+Tests: `uv run pytest` (aggregation formulas and the scorer with a mocked model; no server needed).
 
 ## Customising
 
@@ -424,6 +469,12 @@ scripts/
   score_gpr.py                             stage 2: batch GPR scoring against a vLLM/OpenAI-compatible server
   gpr_aggregates.py                        monthly/weekly GPR sums from the scores
   export_risk_keywords.py                  risk keyword glossary with English translations
+  sanction_risk_common.py                  R^US prompt (srus-v1), schema and severity/scope weights
+  score_sanction_risk.py                   R^US: classify sanction measures against China per candidate article
+  sanction_risk_aggregates.py              R^US monthly/weekly sums and F, I, P, R, R_fin
+  sanction_risk_label_sample.py            hand-labelling sample and agreement evaluation
+  sanction_risk_events.py                  R^US around dated sanction events
+tests/                                     pytest unit tests (uv run pytest)
   build_dashboard.py, dashboard_template.html   dashboard builder and its template
   sentiment_benchmark.py                   (legacy) local-LLM sentiment benchmark
   sentiment_common.py                      shared sentiment prompt and JSON schema
