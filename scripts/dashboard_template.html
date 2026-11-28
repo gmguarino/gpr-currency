@@ -10,7 +10,7 @@
     --page: #f9f9f7; --surface: #fcfcfb;
     --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
     --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.10);
-    --s1: #2a78d6; --ctx: #b3b2aa; --wash: rgba(11,11,11,.05);
+    --s1: #2a78d6; --ctx: #b3b2aa; --wash: rgba(11,11,11,.05); --alert: #d9822b;
   }
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
@@ -18,7 +18,7 @@
       --page: #0d0d0d; --surface: #1a1a19;
       --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
       --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
-      --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06);
+      --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
     }
   }
   :root[data-theme="dark"] {
@@ -26,7 +26,7 @@
     --page: #0d0d0d; --surface: #1a1a19;
     --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
     --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
-    --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06);
+    --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
   }
   * { box-sizing: border-box; }
   body {
@@ -80,13 +80,6 @@
   .tip .r b { font-weight: 650; font-size: 13px; }
   .tip .r span { color: var(--ink2); }
   .tip .evh { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--grid); }
-  .tip .ev { margin-top: 4px; color: var(--ink2); }
-  .tip .ev b { color: var(--ink); }
-  .legend i.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
-  th.desc { text-align: left; }
-  td.desc { white-space: normal; text-align: left; min-width: 320px; }
-  td.cat, th.cat { text-align: center; }
-  tr.off td { color: var(--muted); }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 20px; }
   .facet h3 { font-size: 14px; margin: 0; font-weight: 600; }
@@ -137,16 +130,6 @@
     <div class="chart" id="main-chart"></div>
   </section>
 
-  <section class="card" aria-labelledby="h-evt">
-    <div class="card-head">
-      <div>
-        <h2 id="h-evt">Sanctions-related events</h2>
-        <p id="evt-desc"></p>
-      </div>
-    </div>
-    <div class="tablewrap"><table id="evt-tbl"></table></div>
-  </section>
-
   <section class="card" aria-labelledby="h-ent">
     <div class="card-head">
       <div>
@@ -168,19 +151,20 @@
     Source: People's Daily (人民日报) via Papersnake/people_daily_news; Chinese-language keyword matching
     (aliases and English translations in <code>docs/entity_aliases.csv</code>). An article counts once per entity
     however many times it is mentioned; entity groups overlap (e.g. "美国总统奥巴马" counts for the USA,
-    President and Obama). Weekly periods start on Monday (the first and last weeks of the data are partial). Keyword counts measure attention, not tone; the sentiment views (when present) come from a language-model score of each article's excerpt around the mentions.
+    President and Obama). Weekly periods start on Monday (the first and last weeks of the data are partial). Keyword counts measure attention, not tone; the GPR and sanction-risk views (when present) combine a risk-keyword filter with language-model grades (0-4) of each article's excerpt, in the manner of the AI-GPR index of Iacoviello and Tong.
   </p>
 </main>
 
 <script>
 const DATA = { month: __DATA__, week: __WEEKLY__ };  // week is null when no weekly CSV was built
-let D, N, W, UNIT, PER_YEAR;  // current granularity: data, period count, moving-average window, 'month'|'week'
+const Z_MIN = 1.5;  // shade periods at least this many standard deviations from the trailing mean (full shade at 3)
+let D, N, W, ZW, UNIT, PER_YEAR;  // current granularity: data, period count, moving-average window, 'month'|'week'
 function setGran(g) {
   UNIT = g; D = DATA[g]; D.p = g === 'month' ? D.month : D.week_start; N = D.p.length;
   W = g === 'month' ? 3 : 4;  // moving-average window, in periods
   PER_YEAR = g === 'month' ? 12 : 52;
+  ZW = PER_YEAR;  // baseline window for the deviation shading: the previous year
 }
-const EV = __EVENTS__;
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const fmtPeriod = p => p.length === 7 ? MON[+p.slice(5) - 1] + ' ' + p.slice(0, 4)
   : +p.slice(8) + ' ' + MON[+p.slice(5, 7) - 1] + ' ' + p.slice(0, 4);  // 'YYYY-MM' or a week's Monday 'YYYY-MM-DD'
@@ -198,9 +182,10 @@ function labelYear(p) {
 const nf = new Intl.NumberFormat('en');
 const sum = (a, i, j) => { let s = 0; for (let k = i; k < j; k++) s += a[k]; return s; };
 
-const hasSent = () => 'mean_sentiment' in D;
-// sum over the rolling window of (monthly value x articles scored): weights each month by its article count
-const wsum = (vals, i) => { let s = 0; for (let k = i - (W - 1); k <= i; k++) s += vals[k] * D.articles_scored[k]; return s; };
+const hasGpr = () => 'gpr_sum' in D;
+// sum over the rolling window: the indices are ratios of sums, so averages over a window are exact
+const SAN_DESC = ' Articles that mention the USA and a risk keyword are graded 0 (no sanctions content) to 4 (sweeping or escalating measures) by a Qwen model: 1 mention, 2 threatened, 3 imposed; every other article counts as 0. Scores are model estimates, not ground truth.';
+const GPR_DESC = ' Articles that mention the USA and a risk keyword are graded 0 (none) to 4 (severe) by a Qwen model; every other article counts as 0. Scores are model estimates, not ground truth.';
 const METRICS = {
   share: {
     name: 'Share (any entity)', desc: 'Percentage of articles in a month that mention the USA or any tracked entity (USA aliases, president, Obama, Trump, Biden, Bush, Congress, Fed).',
@@ -221,24 +206,47 @@ const METRICS = {
     fmt: v => v.toFixed(1) + '%', tick: v => v + '%',
   },
   ...{
-    sentiment: {
-      avail: hasSent, name: 'Sentiment (1–5)', domain: [1, 5], domainTicks: [1, 2, 3, 4, 5],
-      desc: 'Average view of the USA conveyed by the month\'s relevant USA-mentioning articles (those where the USA is a real subject of economic, sanctions or geopolitical content), scored by a Qwen model from 1 (hostile: sanctions, tariffs, blame) to 5 (very favourable); 3 is neutral. Scores come from an excerpt around the mentions and are model estimates, not ground truth.',
-      val: i => D.mean_sentiment[i],
-      roll: i => wsum(D.mean_sentiment, i) / sum(D.articles_scored, i - (W - 1), i + 1),
-      fmt: v => v.toFixed(2), tick: v => v,
+    gpr_all: {
+      avail: hasGpr, name: 'GPR (all articles)',
+      desc: 'Geopolitical risk involving the USA conveyed by the month\'s articles: sum of risk scores divided by all articles, per 100 articles (frequency x severity, as in the AI-GPR index).' + GPR_DESC,
+      val: i => D.gpr_sum[i] / D.articles_total[i] * 100,
+      roll: i => sum(D.gpr_sum, i - (W - 1), i + 1) / sum(D.articles_total, i - (W - 1), i + 1) * 100,
+      fmt: v => v.toFixed(1), tick: v => v,
     },
-    negative: {
-      avail: hasSent, name: 'Share unfavourable', desc: 'Percentage of scored articles in a month with a score of 1 or 2 (hostile or critical towards the USA).',
-      val: i => D.share_negative[i] * 100,
-      roll: i => wsum(D.share_negative, i) / sum(D.articles_scored, i - (W - 1), i + 1) * 100,
-      fmt: v => v.toFixed(1) + '%', tick: v => v + '%',
+    gpr_usa: {
+      avail: hasGpr, name: 'GPR (USA articles)',
+      desc: 'Geopolitical risk involving the USA: sum of risk scores divided by the month\'s USA-mentioning articles, per 100 such articles (risk intensity of the coverage of the USA, independent of how much the USA is covered).' + GPR_DESC,
+      val: i => D.gpr_sum[i] / Math.max(1, D.articles_any_usa[i]) * 100,
+      roll: i => sum(D.gpr_sum, i - (W - 1), i + 1) / Math.max(1, sum(D.articles_any_usa, i - (W - 1), i + 1)) * 100,
+      fmt: v => v.toFixed(1), tick: v => v,
     },
-    positive: {
-      avail: hasSent, name: 'Share favourable', desc: 'Percentage of scored articles in a month with a score of 4 or 5 (favourable towards the USA).',
-      val: i => D.share_positive[i] * 100,
-      roll: i => wsum(D.share_positive, i) / sum(D.articles_scored, i - (W - 1), i + 1) * 100,
-      fmt: v => v.toFixed(1) + '%', tick: v => v + '%',
+    gpr_high: {
+      avail: hasGpr, name: 'Share high risk',
+      desc: 'Percentage of all articles in a month graded 3 (high: measures in force, escalation, crisis) or 4 (severe: imminent or active conflict).' + GPR_DESC,
+      val: i => D.gpr_high[i] / D.articles_total[i] * 100,
+      roll: i => sum(D.gpr_high, i - (W - 1), i + 1) / sum(D.articles_total, i - (W - 1), i + 1) * 100,
+      fmt: v => v.toFixed(2) + '%', tick: v => v + '%',
+    },
+    san_all: {
+      avail: hasGpr, name: 'Sanction risk (all articles)',
+      desc: 'Sanction risk involving the USA (sanctions, tariffs, export controls, blacklists, embargoes) in the month\'s articles: sum of sanction scores divided by all articles, per 100 articles.' + SAN_DESC,
+      val: i => D.sanction_sum[i] / D.articles_total[i] * 100,
+      roll: i => sum(D.sanction_sum, i - (W - 1), i + 1) / sum(D.articles_total, i - (W - 1), i + 1) * 100,
+      fmt: v => v.toFixed(1), tick: v => v,
+    },
+    san_usa: {
+      avail: hasGpr, name: 'Sanction risk (USA articles)',
+      desc: 'Sanction risk involving the USA: sum of sanction scores divided by the month\'s USA-mentioning articles, per 100 such articles (how sanction-heavy the coverage of the USA is).' + SAN_DESC,
+      val: i => D.sanction_sum[i] / Math.max(1, D.articles_any_usa[i]) * 100,
+      roll: i => sum(D.sanction_sum, i - (W - 1), i + 1) / Math.max(1, sum(D.articles_any_usa, i - (W - 1), i + 1)) * 100,
+      fmt: v => v.toFixed(1), tick: v => v,
+    },
+    san_high: {
+      avail: hasGpr, name: 'Share sanctions imposed',
+      desc: 'Percentage of all articles in a month graded 3 (new measures announced or in force, or retaliation) or 4 (sweeping or escalating measures) on the sanction scale.' + SAN_DESC,
+      val: i => D.sanction_high[i] / D.articles_total[i] * 100,
+      roll: i => sum(D.sanction_high, i - (W - 1), i + 1) / sum(D.articles_total, i - (W - 1), i + 1) * 100,
+      fmt: v => v.toFixed(2) + '%', tick: v => v + '%',
     },
   },
   mentions: {
@@ -304,7 +312,7 @@ function lineChart(host, cfg) {
   const n = cfg.months.length;
   let max = 0;
   cfg.series.forEach(s => s.vals.forEach(v => { if (v != null && v > max) max = v; }));
-  const lo = cfg.domain ? cfg.domain[0] : 0;  // fixed domain (e.g. 1-5 sentiment) or zero-based
+  const lo = cfg.domain ? cfg.domain[0] : 0;  // fixed domain or zero-based
   const ticks = cfg.domain ? cfg.domainTicks : niceTicks(max, cfg.ticks || 4);
   const top = ticks[ticks.length - 1];
   const X = i => m.l + (n === 1 ? pw / 2 : i * pw / (n - 1));
@@ -312,6 +320,16 @@ function lineChart(host, cfg) {
 
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', tabindex: 0,
     'aria-label': cfg.aria }, host);
+
+  if (cfg.shade) {  // background shading: deviation from the trailing mean, in standard deviations
+    const half = n === 1 ? pw / 2 : pw / (n - 1) / 2;
+    cfg.shade.forEach((z, i) => {
+      if (z == null || Math.abs(z) < Z_MIN) return;
+      const x0 = Math.max(m.l, X(i) - half), x1 = Math.min(W - m.r, X(i) + half);
+      el('rect', { x: x0, y: m.t, width: Math.max(0, x1 - x0), height: ph, fill: 'var(--alert)',
+        opacity: (0.10 + 0.32 * Math.min(1, (Math.abs(z) - Z_MIN) / (3 - Z_MIN))).toFixed(3) }, svg);
+    });
+  }
 
   ticks.forEach(t => {
     el('line', { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: t === lo ? 'var(--axis)' : 'var(--grid)', 'stroke-width': 1 }, svg);
@@ -335,12 +353,6 @@ function lineChart(host, cfg) {
       'font-size': 11, fill: 'var(--muted)' }, svg, ev.label);
   });
 
-  (cfg.markers || []).forEach(mk => {
-    const i = cfg.months.indexOf(mk.month);
-    if (i < 0) return;
-    el('line', { x1: X(i), x2: X(i), y1: m.t, y2: m.t + ph, stroke: 'var(--muted)', 'stroke-width': 1, opacity: .55 }, svg);
-  });
-
   cfg.series.forEach((s, si) => {
     let d = '', started = false, first = null, last = null;
     s.vals.forEach((v, i) => {
@@ -351,7 +363,7 @@ function lineChart(host, cfg) {
     if (cfg.area && si === 0 && first != null) {
       el('path', { d: d + `L${X(last).toFixed(1)} ${Y(lo)}L${X(first).toFixed(1)} ${Y(lo)}Z`, fill: s.color, opacity: .10 }, svg);
     }
-    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, ...(s.dash ? { 'stroke-dasharray': s.dash } : {}), 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
     if (s.endDot && last != null) {
       el('circle', { cx: X(last), cy: Y(s.vals[last]), r: 4, fill: s.color, stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
       if (s.endLabel) el('text', { x: X(last) + 9, y: Y(s.vals[last]) + 4, 'font-size': 12, 'font-weight': 600, fill: 'var(--ink)' }, svg, cfg.fmt(s.vals[last]));
@@ -368,13 +380,6 @@ function lineChart(host, cfg) {
         svg, `${cfg.fmt(s.vals[pi])} · ${fmtPeriod(cfg.months[pi])}`);
     }
   }
-
-  // event dots on the baseline
-  (cfg.markers || []).forEach(mk => {
-    const i = cfg.months.indexOf(mk.month);
-    if (i < 0) return;
-    el('circle', { cx: X(i), cy: Y(lo), r: 4, fill: 'var(--ink)', stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
-  });
 
   // hover layer
   const cross = el('line', { y1: m.t, y2: m.t + ph, stroke: 'var(--muted)', 'stroke-width': 1, visibility: 'hidden' }, svg);
@@ -394,14 +399,10 @@ function lineChart(host, cfg) {
       row.append(key, h('b', {}, cfg.fmt(v)), h('span', {}, s.name));
       tip.appendChild(row);
     });
-    const evs = (cfg.eventsAt || {})[cfg.months[i]];
-    if (evs) {
-      tip.appendChild(h('div', { className: 't evh' }, evs.length > 1 ? `${evs.length} events this ${UNIT}` : `Event this ${UNIT}`));
-      evs.forEach(ev => {
-        const d = h('div', { className: 'ev' });
-        d.append(h('b', {}, `${ev.date} · ${ev.category}: `), document.createTextNode(ev.description));
-        tip.appendChild(d);
-      });
+    const z = cfg.shade ? cfg.shade[i] : null;
+    if (z != null) {
+      tip.appendChild(h('div', { className: 't evh' },
+        `${z >= 0 ? '+' : '−'}${Math.abs(z).toFixed(1)} σ vs the previous ${ZW} ${UNIT}s`));
     }
     tip.style.display = 'block';
     tip.style.left = '0px';
@@ -429,10 +430,11 @@ function lineChart(host, cfg) {
 
 // ---------- render ----------
 const redraws = [];
-function sentAvg(a) {
-  let s = 0, n = 0;
-  for (let i = a; i < N; i++) { s += D.mean_sentiment[i] * D.articles_scored[i]; n += D.articles_scored[i]; }
-  return s / n;
+function gprAvg(a) {
+  return sum(D.gpr_sum, a, N) / sum(D.articles_total, a, N) * 100;
+}
+function sanAvg(a) {
+  return sum(D.sanction_sum, a, N) / sum(D.articles_total, a, N) * 100;
 }
 function renderAll() {
   const a = i0(), months = D.p.slice(a), M = METRICS[state.metric];
@@ -449,7 +451,8 @@ function renderAll() {
     { k: 'Articles mentioning the USA', v: nf.format(anyArt), n: `of ${nf.format(totalArt)} published` },
     'mentions_usa' in D ? { k: 'Raw alias mentions', v: nf.format(sum(D.mentions_usa, a, N)), n: 'Occurrences of USA aliases' }
       : { k: 'Raw mentions', v: nf.format(sum(D.total_mentions, a, N)), n: 'Occurrences of all tracked entities' },
-    ...(hasSent() ? [{ k: 'Mean sentiment (1–5)', v: sentAvg(a).toFixed(2), n: 'Towards the USA, selected range' }] : []),
+    ...(hasGpr() ? [{ k: 'GPR (all articles)', v: gprAvg(a).toFixed(1), n: 'Risk points per 100 articles, selected range' },
+      { k: 'Sanction risk (all articles)', v: sanAvg(a).toFixed(1), n: 'Sanction points per 100 articles, selected range' }] : []),
     { k: 'Peak ' + UNIT, v: fmtPeriod(D.p[pk]), n: (pkv * 100).toFixed(1) + '% of articles' },
   ].forEach(t => {
     const d = h('div', { className: 'tile ' + (t.cls || '') });
@@ -457,39 +460,27 @@ function renderAll() {
     kp.appendChild(d);
   });
 
-  document.getElementById('main-desc').textContent = M.desc.replace(/month/g, UNIT);
+  document.getElementById('main-desc').textContent = M.desc.replace(/month/g, UNIT) +
+    ` The background is shaded where a ${UNIT}'s value deviates by ${Z_MIN} or more standard deviations from the mean of the previous ${ZW} ${UNIT}s; the shade deepens up to 3 σ.`;
   document.getElementById('ent-desc').textContent = `Articles per ${UNIT} mentioning each entity. Each chart has its own vertical scale.`;
   const lg = document.getElementById('main-legend'); lg.replaceChildren();
-  [[UNIT === 'month' ? 'Monthly' : 'Weekly', 'var(--ctx)'], [`${W}-${UNIT} average`, 'var(--s1)']].forEach(([name, c]) => {
-    const s = h('span'); const i = h('i'); i.style.background = c; s.append(i, name); lg.appendChild(s);
+  [[UNIT === 'month' ? 'Monthly' : 'Weekly', 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]].forEach(([name, c, dashed]) => {
+    const s = h('span'); const i = h('i');
+    if (dashed) { i.style.background = 'none'; i.style.borderTop = `2px dashed ${c}`; i.style.height = '0'; } else i.style.background = c;
+    s.append(i, name); lg.appendChild(s);
   });
-  const es = h('span'); es.append(h('i', { className: 'dot' }), `Sanctions-related event (hover the ${UNIT} for details)`); lg.appendChild(es);
-
-  // events table
-  const startMonth = D.p[a], endMonth = D.p[N - 1];
-  const evs = EV.filter(e => periodOf(e.date) >= startMonth);
-  const inData = evs.filter(e => periodOf(e.date) <= endMonth).length;
-  document.getElementById('evt-desc').textContent =
-    `${inData} events in the selected range (marked on the chart above).` +
-    (evs.length > inData ? ` ${evs.length - inData} later events fall after the data ends in ${fmtPeriod(endMonth)} and are listed in grey.` : '');
-  const et = document.getElementById('evt-tbl'); et.replaceChildren();
-  const eh = h('thead'), er = h('tr');
-  [['Date', ''], ['Cat.', 'cat'], ['Event', 'desc']].forEach(([t, c]) => er.appendChild(h('th', { className: c }, t)));
-  eh.appendChild(er);
-  const eb = h('tbody');
-  evs.forEach(e => {
-    const tr = h('tr', { className: periodOf(e.date) > endMonth ? 'off' : '' });
-    tr.append(h('td', {}, e.date), h('td', { className: 'cat' }, e.category), h('td', { className: 'desc' }, e.description));
-    eb.appendChild(tr);
-  });
-  et.append(eh, eb);
+  const sh = h('span'); const si = h('i'); si.style.background = 'var(--alert)'; si.style.opacity = '.45';
+  sh.append(si, `Shaded: ≥ ${Z_MIN} σ from the mean of the previous ${ZW} ${UNIT}s (darker = larger deviation)`); lg.appendChild(sh);
 
   // table
   const cols = [[UNIT === 'month' ? 'Month' : 'Week of', i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
     ['Mention USA', i => nf.format(D.articles_any_usa[i])], ['Share', i => (D.articles_any_usa[i] / D.articles_total[i] * 100).toFixed(1) + '%'],
     ...('mentions_usa' in D ? [['Alias mentions', i => nf.format(D.mentions_usa[i])]] : []),
-    ...(hasSent() ? [['Mean sentiment', i => D.mean_sentiment[i].toFixed(2)], ['% negative', i => (D.share_negative[i] * 100).toFixed(0) + '%'],
-      ['% positive', i => (D.share_positive[i] * 100).toFixed(0) + '%']] : []),
+    ...(hasGpr() ? [['Scored', i => nf.format(D.gpr_candidates[i])], ['GPR (all)', i => (D.gpr_sum[i] / D.articles_total[i] * 100).toFixed(1)],
+      ['GPR (USA)', i => (D.gpr_sum[i] / Math.max(1, D.articles_any_usa[i]) * 100).toFixed(1)], ['% high risk', i => (D.gpr_high[i] / D.articles_total[i] * 100).toFixed(2) + '%'],
+      ['Sanction (all)', i => (D.sanction_sum[i] / D.articles_total[i] * 100).toFixed(1)],
+      ['Sanction (USA)', i => (D.sanction_sum[i] / Math.max(1, D.articles_any_usa[i]) * 100).toFixed(1)],
+      ['% sanctions imposed', i => (D.sanction_high[i] / D.articles_total[i] * 100).toFixed(2) + '%']] : []),
     ...ENTITIES.map(e => [e.label, i => nf.format(D['articles_' + e.key][i])])];
   const tbl = document.getElementById('tbl'); tbl.replaceChildren();
   const thead = h('thead'), hr = h('tr'); cols.forEach(c => hr.appendChild(h('th', {}, c[0]))); thead.appendChild(hr);
@@ -499,20 +490,30 @@ function renderAll() {
 
   drawCharts();
 }
+// z-score of each period against the mean and standard deviation of the `win` periods before it (null until there are `win`)
+function zScores(vals, win) {
+  return vals.map((v, i) => {
+    if (i < win) return null;
+    let s = 0, q = 0;
+    for (let k = i - win; k < i; k++) { s += vals[k]; q += vals[k] * vals[k]; }
+    const mean = s / win, sd = Math.sqrt(Math.max(0, q / win - mean * mean));
+    return sd > 1e-9 ? (v - mean) / sd : 0;
+  });
+}
 function drawCharts() {
   const a = i0(), months = D.p.slice(a), M = METRICS[state.metric];
   const monthly = [], avg = [];
   for (let i = a; i < N; i++) { monthly.push(M.val(i)); avg.push(i >= W - 1 ? M.roll(i) : null); }
-  const eventsAt = {};
-  EV.forEach(e => { const k = periodOf(e.date); (eventsAt[k] = eventsAt[k] || []).push(e); });
+  const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
+  const shade = zScores(all, ZW).slice(a);
   const termLines = TERMS.map(t => ({ month: periodOf(t.date), label: t.label }));
   lineChart(document.getElementById('main-chart'), {
     months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, domain: M.domain, domainTicks: M.domainTicks, events: termLines, peakSeries: 0, peakLabel: true,
-    markers: EV.map(e => ({ month: periodOf(e.date) })), eventsAt,
+    shade,
     aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
     series: [
-      { name: UNIT === 'month' ? 'Monthly' : 'Weekly', color: 'var(--ctx)', vals: monthly },
-      { name: `${W}-${UNIT} average`, color: 'var(--s1)', vals: avg, endDot: true, endLabel: true },
+      { name: UNIT === 'month' ? 'Monthly' : 'Weekly', color: 'var(--s1)', vals: monthly },
+      { name: `${W}-${UNIT} average`, color: 'var(--ink)', dash: '7 5', vals: avg, endDot: true, endLabel: true },
     ],
   });
   const fc = document.getElementById('facets');

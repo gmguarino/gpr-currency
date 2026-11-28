@@ -38,7 +38,7 @@ write_files:
       # ------------------------------ CONFIG ------------------------------
       APP_USER="ubuntu"                            # user who owns the repo and runs the model server
       REPO_URL="https://github.com/gmguarino/gpr-currency.git"
-      BRANCH="sentiment-analysis"
+      BRANCH="main"
       TARGET_DIR="/home/$APP_USER/gpr-currency"
       MODEL="Qwen/Qwen3.5-9B"                      # weights to pre-download ("" to skip)
       VLLM_IMAGE="vllm/vllm-openai:latest"         # image to pre-pull ("" to skip)

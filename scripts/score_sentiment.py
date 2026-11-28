@@ -75,13 +75,13 @@ def read_jsonl(path: Path) -> list[dict]:
     return rows
 
 
-def check_prompt_version(rows: list[dict], path: Path) -> None:
+def check_prompt_version(rows: list[dict], path: Path, version: str = PROMPT_VERSION) -> None:
     """Refuse to continue on results made with a different prompt/scale (rows without a version are the original one)."""
-    old = {r.get("prompt", "attitude-v1") for r in rows} - {PROMPT_VERSION}
+    old = {r.get("prompt", "attitude-v1") for r in rows} - {version}
     if old:
         raise SystemExit(
-            f"{path} holds results made with another prompt version ({', '.join(sorted(old))}; current: {PROMPT_VERSION}). "
-            "Mixing scales would make them meaningless: move the old sentiment_* files out of data/processed/ "
+            f"{path} holds results made with another prompt version ({', '.join(sorted(old))}; current: {version}). "
+            "Mixing scales would make them meaningless: move the old results out of data/processed/ "
             "(e.g. into data/processed/v1/) or choose a new --out, then run again.")
 
 
