@@ -109,9 +109,9 @@ uv run python scripts/build_dashboard.py
 uv run python scripts/build_dashboard.py --csv data/processed/usa_mentions_monthly.csv --out docs/usa_mentions_dashboard.html
 ```
 
-### `weekly_aggregates.py`: weekly aggregation
+### `weekly_aggregates.py`: weekly and daily aggregation
 
-Groups the existing per-article files by week (Monday start, `week_start` column) into `data/processed/usa_mentions_weekly.csv`, **without re-reading the raw data or re-running any model** (a few seconds). It reads `usa_mentions_articles.csv` only; the weekly GPR sums come from `gpr_aggregates.py`.
+Groups the existing per-article files by week (Monday start, `week_start` column) into `data/processed/usa_mentions_weekly.csv` and by calendar day (`date` column; days without an article are kept with zero counts) into `data/processed/usa_mentions_daily.csv`, **without re-reading the raw data or re-running any model** (a few seconds). It reads `usa_mentions_articles.csv` only; the weekly GPR sums come from `gpr_aggregates.py`.
 
 ```bash
 uv run python scripts/weekly_aggregates.py
@@ -135,9 +135,9 @@ Everything under `data/` is generated and git-ignored; regenerate it with the co
 |---|---|
 | `data/raw/YYYY.jsonl.gz` | Downloaded articles, one file per year |
 | `data/processed/usa_mentions_monthly.csv` | One row per month (see columns below) |
-| `data/processed/usa_mentions_weekly.csv` | One row per week: mention counts, see `weekly_aggregates.py` |
+| `data/processed/usa_mentions_weekly.csv`, `usa_mentions_daily.csv` | One row per week / per day: mention counts, see `weekly_aggregates.py` |
 | `data/processed/gpr_candidates.csv`, `gpr_inputs.jsonl` | Stage 1: every USA-mentioning article with its risk keywords and a `candidate` flag; the excerpts of the candidates |
-| `data/processed/gpr_scores.jsonl/.csv`, `gpr_monthly.csv`, `gpr_weekly.csv` | Stage 2 model scores (GPR and sanction, 0-4) and their monthly/weekly sums |
+| `data/processed/gpr_scores.jsonl/.csv`, `gpr_monthly.csv`, `gpr_weekly.csv`, `gpr_daily.csv` | Stage 2 model scores (GPR and sanction, 0-4) and their monthly/weekly/daily sums |
 | `data/processed/usa_mentions_articles.csv` | One row per article: `article_id`, `date`, `title`, `mentions_usa` (True/False), `entities` (`;`-separated), `total_mentions` |
 | `data/processed/sentiment_*.csv/.jsonl` | Sentiment scores, monthly summary, reviews, arbitrations and final scores, see [Scoring](#scoring-sentiment-with-a-model-server) and [Reviewing](#reviewing-the-scores-with-a-second-pass) |
 | `docs/risk_keywords.csv` | Glossary of the risk keywords: `category`, `pattern`, `english` (committed) |
@@ -165,7 +165,7 @@ Open `docs/usa_mentions_dashboard.html` in any browser. It supports light and da
 - **Named people and institutions**: small charts of articles per month for the president/White House, Obama, Trump, Biden, Congress and the Fed (each has its own vertical scale).
 - **Table view**: a collapsible table of the selected range.
 
-The moving-average window is set in `setGran` in `scripts/dashboard_template.html` (3 months, 4 weeks). The **Aggregation** toggle switches the whole dashboard between monthly and weekly data; in the weekly view the date ranges, event lines, tooltips and tables all use weeks (starting Monday), and the *Raw mentions* metric is hidden because per-entity raw mentions exist only in the monthly file.
+The moving-average window is set in `setGran` in `scripts/dashboard_template.html` (3 months, 4 weeks, 7 days). The **Aggregation** toggle switches the whole dashboard between monthly, weekly and daily data (the daily view needs `usa_mentions_daily.csv` and `gpr_daily.csv`, written by `weekly_aggregates.py` and `gpr_aggregates.py`; the page grows from ~130 KB to ~600 KB because the daily series is embedded); in the weekly and daily views the date ranges, event lines, tooltips and tables all use that unit (weeks start on Monday), and the *Raw mentions* metric is hidden because per-entity raw mentions exist only in the monthly file. Switching to Daily from a range wider than 3 years selects the last 3 years (16 years of daily bars is unreadable; widen it again if you like). In the daily view the volatility shading tests the 7-day average against the previous 365 days instead of single days, and the table lists only the latest 400 days.
 
 ## Geopolitical risk (GPR) index
 
@@ -220,14 +220,14 @@ The CSVs hold the window-additive sums (`n_relevant`, `n_threat0..3`, `sum_tau`,
 uv run python scripts/sanction_risk_candidates.py --recall-sample 300   # stage 1 (add --recall-sample for a recall check)
 uv run python scripts/score_sanction_risk.py --limit 20 --wait     # smoke test; --wait waits for the tunnel/server
 uv run python scripts/score_sanction_risk.py --wait                # all selected candidates, resumable
-uv run python scripts/sanction_risk_aggregates.py                  # -> sanction_risk_monthly.csv / _weekly.csv
+uv run python scripts/sanction_risk_aggregates.py                  # -> sanction_risk_monthly.csv / _weekly.csv / _daily.csv
 uv run python scripts/sanction_risk_aggregates.py --kappa 2 --lambda-third 0.3 --no-scope   # variants, no model needed
 uv run python scripts/sanction_risk_events.py                      # R and R_fin around the events of reference/sanctions_events.csv and 2022-02/03
 ```
 
 `score_sanction_risk.py` takes the same options as `score_gpr.py` (`--base-url --model --concurrency --limit --wait --extra-body --inputs --out --csv-out --summary-only`) and reads `sanction_risk_inputs.jsonl`. Recall check of stage 1: score the sample with `--inputs data/processed/sanction_risk_recall_sample.jsonl --out data/processed/sanction_risk_recall_scores.jsonl --csv-out data/processed/sanction_risk_recall_scores.csv`; if more than a few percent come back relevant with threat 2 or 3, widen the keywords. Results are keyed by article id and the prompt version is unchanged, so earlier scores are kept when stage 1 is rerun and only the new candidates are scored. Prompt wording, schema and `SANCTION_RISK_PROMPT_VERSION = "srus-v1"` are in `sanction_risk_common.py`; the version is stored with every result and the script refuses to resume on another one (bump it after any prompt/schema change and move old `sanction_risk_*` files aside). The event check also prints the correlation of R with the GPR-pipeline sanction index when `gpr_monthly.csv` exists. The dashboard is separate from the main one (next paragraph).
 
-**Dashboard.** `uv run python scripts/build_sanction_risk_dashboard.py` embeds `sanction_risk_monthly.csv` / `_weekly.csv` into `scripts/sanction_risk_dashboard_template.html` and writes `docs/sanction_risk_dashboard.html` (self-contained, light/dark, same look as the main dashboard): R^US, financial R, probability P, severity I and relevant-article count, monthly or weekly, with a 3-month / 4-week dashed average, the volatility shading of the main dashboard, per-threat-level article counts, a table view, and in-browser controls for kappa (0.5, 1, 2, 5) and lambda (0, 0.5, 1), recomputed from the additive `*_direct` / `*_lesson` sums, so no rescoring or re-aggregation is needed to explore them. The scope multiplier is fixed by the aggregation step (`--no-scope` there). **Key dates:** the dated US–China events of `docs/US–China relations key dates (2017–2025).md` (one `## Month YYYY` section per window, each with a `| Date | Event | Type |` table; rows marked *(unverified)* are flagged) are parsed by the builder (`--events PATH`) and shown as markers on the main chart, in its tooltip and in a table giving the value of the selected metric in the period of each event and its change from the previous period; a filter selects Trade, Tech, Fin/Sanctions or Diplomatic dates. Edit the markdown, then rebuild. `--lambda-third` sets the initial lambda. Rerun `sanction_risk_aggregates.py` then this script after any new scores.
+**Dashboard.** `uv run python scripts/build_sanction_risk_dashboard.py` embeds `sanction_risk_monthly.csv` / `_weekly.csv` / `_daily.csv` into `scripts/sanction_risk_dashboard_template.html` and writes `docs/sanction_risk_dashboard.html` (self-contained, light/dark, same look as the main dashboard): R^US, financial R, probability P, severity I and relevant-article count, monthly, weekly or daily, with a 3-month / 4-week / 30-day dashed average (daily R^US is sparse: most days have no relevant article, so read the average), the volatility shading of the main dashboard, per-threat-level article counts, a table view, and in-browser controls for kappa (0.5, 1, 2, 5) and lambda (0, 0.5, 1), recomputed from the additive `*_direct` / `*_lesson` sums, so no rescoring or re-aggregation is needed to explore them. The scope multiplier is fixed by the aggregation step (`--no-scope` there). **Key dates:** the dated US–China events of `docs/US–China relations key dates (2017–2025).md` (one `## Month YYYY` section per window, each with a `| Date | Event | Type |` table; rows marked *(unverified)* are flagged) are parsed by the builder (`--events PATH`) and shown as markers on the main chart, in its tooltip and in a table giving the value of the selected metric in the period of each event and its change from the previous period; a filter selects Trade, Tech, Fin/Sanctions or Diplomatic dates. Edit the markdown, then rebuild. `--lambda-third` sets the initial lambda. Rerun `sanction_risk_aggregates.py` then this script after any new scores.
 
 **Validating the classifier by hand** (all local, no model needed):
 
@@ -470,13 +470,13 @@ scripts/
   gpr_common.py                            GPR risk keywords (stage 1) and the 0-4 risk prompt (stage 2)
   gpr_candidates.py                        stage 1: keyword filter -> candidates and excerpts
   score_gpr.py                             stage 2: batch GPR scoring against a vLLM/OpenAI-compatible server
-  gpr_aggregates.py                        monthly/weekly GPR sums from the scores
+  gpr_aggregates.py                        monthly/weekly/daily GPR sums from the scores
   export_risk_keywords.py                  risk keyword glossary with English translations
   export_keywords_doc.py                   docs/keywords.md: all keywords by category, translation, location in the code
   sanction_risk_common.py                  R^US stage-1 aliases/keywords, prompt (srus-v1), schema and severity/scope weights
   sanction_risk_candidates.py              R^US stage 1: sanctioner (USA/EU/West) + sanction keyword anywhere
   score_sanction_risk.py                   R^US: classify sanction measures against China per candidate article
-  sanction_risk_aggregates.py              R^US monthly/weekly sums and F, I, P, R, R_fin
+  sanction_risk_aggregates.py              R^US monthly/weekly/daily sums and F, I, P, R, R_fin
   sanction_risk_label_sample.py            hand-labelling sample and agreement evaluation
   sanction_risk_events.py                  R^US around dated sanction events
 tests/                                     pytest unit tests (uv run pytest)
@@ -484,7 +484,7 @@ tests/                                     pytest unit tests (uv run pytest)
   sentiment_benchmark.py                   (legacy) local-LLM sentiment benchmark
   sentiment_common.py                      shared sentiment prompt and JSON schema
   score_sentiment.py                       batch sentiment scoring against a vLLM/OpenAI-compatible server
-  weekly_aggregates.py                     weekly counts from the per-article CSV
+  weekly_aggregates.py                     weekly and daily counts from the per-article CSV
   review_sentiment.py                      second pass: a model agrees/disagrees with each score and says why
   arbitrate_sentiment.py                   third pass: an arbiter settles disagreements and gives the final score
 deploy/                                    cloud-init.yaml + serve_vllm.sh for a Scaleway GPU box

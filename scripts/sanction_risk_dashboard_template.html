@@ -161,7 +161,7 @@
 
   <section class="card">
     <details>
-      <summary>Table view of the selected range</summary>
+      <summary id="tbl-sum">Table view of the selected range</summary>
       <div class="tablewrap"><table id="tbl"></table></div>
     </details>
   </section>
@@ -170,20 +170,27 @@
 </main>
 
 <script>
-const DATA = { month: __DATA__, week: __WEEKLY__ };  // week is null when no weekly CSV was built
+const DATA = { month: __DATA__, week: __WEEKLY__, day: __DAILY__ };  // week / day are null when no such CSV was built
 const META = __META__;
 const EVENTS = __EVENTS__;  // [{date, event, types, unverified}] from docs/US-China relations key dates
 const Z_MIN = 1.5;  // shade periods at least this many standard deviations from the trailing mean (full shade at 3)
 let D, N, W, ZW, UNIT, PER_YEAR;
 function setGran(g) {
-  UNIT = g; D = DATA[g]; D.p = g === 'month' ? D.month : D.week_start; N = D.p.length;
-  W = g === 'month' ? 3 : 4; PER_YEAR = g === 'month' ? 12 : 52; ZW = PER_YEAR;
+  UNIT = g; D = DATA[g]; D.p = D[KEY[g]]; N = D.p.length;
+  W = { month: 3, week: 4, day: 30 }[g];  // moving-average window, in periods (daily R^US is sparse: most days have no relevant article)
+  PER_YEAR = { month: 12, week: 52, day: 365 }[g]; ZW = PER_YEAR;
 }
+const NAMES = { month: ['Monthly', 'Month', 'monthly'], week: ['Weekly', 'Week of', 'weekly'], day: ['Daily', 'Day', 'daily'] };
+const KEY = { month: 'month', week: 'week_start', day: 'date' };
+const TABLE_MAX = 400;  // the table lists at most this many of the latest periods (a daily table over 16 years is too long)
+// shading baseline: daily values are too sparse for a deviation test, so the moving average is tested instead
+const shadeBase = (M, all) => UNIT === 'day' ? all.map((_, i) => i >= W - 1 ? M.roll(i) : null) : all;
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const fmtPeriod = p => p.length === 7 ? MON[+p.slice(5) - 1] + ' ' + p.slice(0, 4)
   : +p.slice(8) + ' ' + MON[+p.slice(5, 7) - 1] + ' ' + p.slice(0, 4);
 function labelYear(p) {
   if (p.length === 7) return +p.slice(0, 4);
+  if (UNIT === 'day') return +p.slice(0, 4);
   const d = new Date(p + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 3); return d.getUTCFullYear();
 }
 const nf = new Intl.NumberFormat('en');
@@ -194,6 +201,7 @@ const EV_TYPES = ['Trade', 'Tech', 'Fin/Sanctions', 'Diplomatic'];
 // the period (month 'YYYY-MM' or week-start Monday) that contains a date
 function periodOf(date) {
   if (UNIT === 'month') return date.slice(0, 7);
+  if (UNIT === 'day') return date;
   const d = new Date(date + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
   return d.toISOString().slice(0, 10);
 }
@@ -210,7 +218,7 @@ function agg(i, j) {
   const r = { tot };
   for (const [sfx, a, b] of [['', 'sum_tau', 'sum_tau_v'], ['f', 'sum_tau_fin', 'sum_tau_v_fin']]) {
     const tau = t(a), tv = t(b);
-    const F = tau / tot, I = tau > 1e-12 ? tv / tau : null, P = 1 - Math.exp(-state.kappa * F);
+    const F = tot > 0 ? tau / tot : 0, I = tau > 1e-12 ? tv / tau : null, P = 1 - Math.exp(-state.kappa * F);
     r['tau' + sfx] = tau; r['F' + sfx] = F; r['I' + sfx] = I; r['P' + sfx] = P; r['R' + sfx] = I == null ? 0 : P * I;  // no threat: P = 0, so R = 0
   }
   return r;
@@ -411,7 +419,7 @@ function zScores(vals, win) {
 function renderAll() {
   const a = i0(), months = D.p.slice(a), M = METRICS[state.metric], r = agg(a, N);
   document.getElementById('sub').textContent =
-    `${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} · ${nf.format(r.tot)} articles · ${UNIT === 'month' ? 'monthly' : 'weekly'} view · κ = ${state.kappa}, λ = ${state.lambda}`;
+    `${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} · ${nf.format(r.tot)} articles · ${NAMES[UNIT][2]} view · κ = ${state.kappa}, λ = ${state.lambda}`;
   let pk = a, pkv = -1;
   for (let i = a; i < N; i++) { const v = METRICS.R.val(i); if (v > pkv) { pkv = v; pk = i; } }
   const kp = document.getElementById('kpis'); kp.replaceChildren();
@@ -430,7 +438,7 @@ function renderAll() {
     ` The background is shaded where a ${UNIT}'s value deviates by ${Z_MIN} or more standard deviations from the mean of the previous ${ZW} ${UNIT}s; the shade deepens up to 3 σ.`;
   document.getElementById('thr-desc').textContent = `Articles per ${UNIT} by the strength of the threat they convey to China. Each chart has its own vertical scale.`;
   const lg = document.getElementById('main-legend'); lg.replaceChildren();
-  [[UNIT === 'month' ? 'Monthly' : 'Weekly', 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]].forEach(([name, c, dashed]) => {
+  [[NAMES[UNIT][0], 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]].forEach(([name, c, dashed]) => {
     const s = h('span'); const i = h('i');
     if (dashed) { i.style.background = 'none'; i.style.borderTop = `2px dashed ${c}`; i.style.height = '0'; } else i.style.background = c;
     s.append(i, name); lg.appendChild(s);
@@ -438,14 +446,15 @@ function renderAll() {
   const sh = h('span'); const si = h('i'); si.style.background = 'var(--alert)'; si.style.opacity = '.45';
   sh.append(si, `Shaded: ≥ ${Z_MIN} σ from the mean of the previous ${ZW} ${UNIT}s (darker = larger deviation)`); lg.appendChild(sh);
 
-  const cols = [[UNIT === 'month' ? 'Month' : 'Week of', i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
+  const cols = [[NAMES[UNIT][1], i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
     ['Relevant', i => nf.format(D.n_relevant[i])], ['Threat 1', i => D.n_threat1[i]], ['Threat 2', i => D.n_threat2[i]], ['Threat 3', i => D.n_threat3[i]],
     ['P', i => (agg(i, i + 1).P * 100).toFixed(2) + '%'], ['I', i => { const v = agg(i, i + 1).I; return v == null ? '–' : v.toFixed(2); }],
     ['R x1000', i => (agg(i, i + 1).R * 1000).toFixed(2)], ['Financial R x1000', i => (agg(i, i + 1).Rf * 1000).toFixed(2)]];
+  document.getElementById('tbl-sum').textContent = 'Table view of the selected range' + (N - a > TABLE_MAX ? ` (latest ${TABLE_MAX} ${UNIT}s)` : '');
   const tbl = document.getElementById('tbl'); tbl.replaceChildren();
   const thead = h('thead'), hr = h('tr'); cols.forEach(c => hr.appendChild(h('th', {}, c[0]))); thead.appendChild(hr);
   const tb = h('tbody');
-  for (let i = N - 1; i >= a; i--) { const tr = h('tr'); cols.forEach(c => tr.appendChild(h('td', {}, c[1](i)))); tb.appendChild(tr); }
+  for (let i = N - 1; i >= Math.max(a, N - TABLE_MAX); i--) { const tr = h('tr'); cols.forEach(c => tr.appendChild(h('td', {}, c[1](i)))); tb.appendChild(tr); }
   tbl.append(thead, tb);
 
   // key dates: the value of the selected metric in the period of each event, and its change from the previous period
@@ -475,12 +484,12 @@ function drawCharts() {
   for (let i = a; i < N; i++) { vals.push(M.val(i)); avg.push(i >= W - 1 ? M.roll(i) : null); }
   const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
   lineChart(document.getElementById('main-chart'), {
-    months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(all, ZW).slice(a),
+    months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(shadeBase(M, all), ZW).slice(a),
     events: shownEvents().map(e => ({ month: periodOf(e.date) })),
     eventsAt: i => shownEvents().filter(e => periodOf(e.date) === months[i]).map(evText),
     aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
     series: [
-      { name: UNIT === 'month' ? 'Monthly' : 'Weekly', color: 'var(--s1)', vals },
+      { name: NAMES[UNIT][0], color: 'var(--s1)', vals },
       { name: `${W}-${UNIT} average`, color: 'var(--ink)', dash: '7 5', vals: avg, endDot: true, endLabel: true },
     ],
   });
@@ -515,14 +524,21 @@ function segment(host, items, current, onPick) {
 }
 function buildControls() {
   segment(document.getElementById('range'), RANGES.map(x => [x.id, x.label]), state.range, k => { state.range = k; renderAll(); });
-  if (!DATA.week) document.getElementById('gran').closest('.filters-g').style.display = 'none';
-  segment(document.getElementById('gran'), [['month', 'Monthly'], ['week', 'Weekly']], state.gran, k => { state.gran = k; setGran(k); renderAll(); });
+  const GRANS = ['month', 'week', 'day'].filter(g => DATA[g]);
+  if (GRANS.length < 2) document.getElementById('gran').closest('.filters-g').style.display = 'none';
+  segment(document.getElementById('gran'), GRANS.map(g => [g, NAMES[g][0]]), state.gran, k => {
+    state.gran = k; setGran(k);
+    if (k === 'day' && ['all', '10'].includes(state.range)) {  // 16 years of daily bars is unreadable: start from 3 years
+      state.range = '3'; segment(document.getElementById('range'), RANGES.map(x => [x.id, x.label]), state.range, r => { state.range = r; renderAll(); });
+    }
+    renderAll();
+  });
   segment(document.getElementById('metric'), Object.keys(METRICS).map(k => [k, METRICS[k].name]), state.metric, k => { state.metric = k; renderAll(); });
   segment(document.getElementById('evtype'), [['all', 'All'], ...EV_TYPES.map(t => [t, t]), ['off', 'Hidden']], state.ev, k => { state.ev = k; renderAll(); });
   segment(document.getElementById('kappa'), KAPPAS.map(k => [k, String(k)]), state.kappa, k => { state.kappa = k; renderAll(); });
   segment(document.getElementById('lambda'), LAMBDAS.map(k => [k, String(k)]), state.lambda, k => { state.lambda = k; renderAll(); });
   document.getElementById('note').innerHTML =
-    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in eight windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday.`;
+    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in eight windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days.`;
 }
 setGran('month');
 buildControls();

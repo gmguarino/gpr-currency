@@ -176,3 +176,24 @@ def test_cohen_kappa():
     a, b = pd.Series([1, 1, 0, 0]), pd.Series([1, 0, 1, 0])
     assert ls.cohen_kappa(a, b) == pytest.approx(0.0)
     assert ls.cohen_kappa(pd.Series([0, 3]), pd.Series([3, 0]), "quadratic") == pytest.approx(-1.0)
+
+
+def test_daily_aggregation_additive_and_empty_day():
+    rows = [row("a", "2020-01-05", 3, "tech_export"), row("b", "2020-01-05", 2, "tariff"), row("c", "2020-01-07", 1, "tariff")]
+    d = agg.prepare(pd.DataFrame(rows))
+    totals = pd.Series({"2020-01-05": 10, "2020-01-06": 0, "2020-01-07": 20}, name="articles_total")
+    daily = agg.aggregate(d, "date", totals)
+    assert daily.loc["2020-01-05", "n_relevant"] == 2 and daily.loc["2020-01-06", "n_relevant"] == 0
+    assert daily.loc["2020-01-06", "F"] == 0  # a day without any article: F = 0, not NaN or inf
+    month = agg.aggregate(d.assign(month="2020-01"), "month", pd.Series({"2020-01": 30}, name="articles_total"))
+    assert daily["sum_tau"].sum() == pytest.approx(month.loc["2020-01", "sum_tau"])  # sums are window-additive
+
+
+def test_fill_days_keeps_a_gapless_series():
+    import weekly_aggregates as wa
+    daily = pd.DataFrame({"articles_total": [5, 7], "share_any_usa": [0.2, 0.5], "share_alias_mentions": [0.1, 0.4]},
+                         index=["2020-01-01", "2020-01-03"])
+    daily.index.name = "date"
+    out = wa.fill_days(daily)
+    assert list(out.index) == ["2020-01-01", "2020-01-02", "2020-01-03"]
+    assert out.loc["2020-01-02", "articles_total"] == 0 and out.loc["2020-01-02", "share_any_usa"] == 0

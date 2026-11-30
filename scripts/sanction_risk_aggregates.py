@@ -1,7 +1,7 @@
-"""Aggregate the per-article R^US classifications by month and by week (nothing is rescored, no model needed).
+"""Aggregate the per-article R^US classifications by month, by week and by day (nothing is rescored, no model needed).
 
-Reads data/processed/sanction_risk_scores.csv and usa_mentions_monthly.csv / _weekly.csv (for articles_total = |D_t|)
-and writes sanction_risk_monthly.csv and sanction_risk_weekly.csv. See sanction_risk_common.py for the definition:
+Reads data/processed/sanction_risk_scores.csv and usa_mentions_monthly.csv / _weekly.csv / _daily.csv (for articles_total = |D_t|)
+and writes sanction_risk_monthly.csv, sanction_risk_weekly.csv and sanction_risk_daily.csv. See sanction_risk_common.py for the definition:
   tau = threat/3 (x lambda for third-country-lesson articles), v = max type weight x scope multiplier
   F = sum tau / |D|,  I = sum tau v / sum tau,  P = 1 - exp(-kappa F),  R = P x I   (and the same, financial types only: *_fin)
 Relevant articles count when their target is china/china_camp or they are third-country lessons; Chinese counter-sanctions
@@ -9,7 +9,7 @@ Relevant articles count when their target is china/china_camp or they are third-
 
 Window-additive columns are written (n_relevant, n_threat0..3, sum_tau_*, sum_tau_v_*, articles_total) so rolling
 averages stay exact (ratio of window sums). The *_direct / *_lesson split lets you change lambda from the CSV:
-sum_tau = sum_tau_direct + lambda x sum_tau_lesson (same for the other sums). Weeks start on Monday.
+sum_tau = sum_tau_direct + lambda x sum_tau_lesson (same for the other sums). Weeks start on Monday. Daily rows are very sparse (most days have no relevant article): use the dashboard's 30-day average.
 
 Usage: uv run python scripts/sanction_risk_aggregates.py [--kappa 1] [--lambda-third 0.5] [--no-scope]
 """
@@ -61,7 +61,7 @@ def aggregate(d: pd.DataFrame, key: str, totals: pd.Series, kappa: float = 1.0, 
         out[s] = out[f"{s}_direct"] + lam * out[f"{s}_lesson"]
     for suffix in ("", "_fin"):
         tau_sum, tv_sum = out[f"sum_tau{suffix}"], out[f"sum_tau_v{suffix}"]
-        f = tau_sum / out["articles_total"]
+        f = (tau_sum / out["articles_total"].where(out["articles_total"] > 0)).fillna(0)  # a day without any article has F = 0
         i = tv_sum / tau_sum.where(tau_sum > 0)  # NaN when no threat in the period
         p = 1 - np.exp(-kappa * f)
         out[f"F{suffix}"], out[f"I{suffix}"], out[f"P{suffix}"], out[f"R{suffix}"] = f, i, p, p * i
@@ -75,8 +75,10 @@ def main() -> None:
     ap.add_argument("--scores", type=Path, default=PROC / "sanction_risk_scores.csv")
     ap.add_argument("--monthly", type=Path, default=PROC / "usa_mentions_monthly.csv", help="article counts (articles_total)")
     ap.add_argument("--weekly", type=Path, default=PROC / "usa_mentions_weekly.csv")
+    ap.add_argument("--daily", type=Path, default=PROC / "usa_mentions_daily.csv")
     ap.add_argument("--monthly-out", type=Path, default=PROC / "sanction_risk_monthly.csv")
     ap.add_argument("--weekly-out", type=Path, default=PROC / "sanction_risk_weekly.csv")
+    ap.add_argument("--daily-out", type=Path, default=PROC / "sanction_risk_daily.csv")
     ap.add_argument("--kappa", type=float, default=1.0, help="P = 1 - exp(-kappa F)")
     ap.add_argument("--lambda-third", type=float, default=0.5, help="weight of third-country-lesson articles")
     ap.add_argument("--no-scope", action="store_true", help="ignore the scope multiplier (v = type weight)")
@@ -93,7 +95,11 @@ def main() -> None:
     if a.weekly.exists():
         weekly = aggregate(d, "week_start", pd.read_csv(a.weekly).set_index("week_start")["articles_total"], a.kappa, a.lambda_third)
         weekly.to_csv(a.weekly_out)
-        msg += f" and {a.weekly_out} ({len(weekly)} weeks)"
+        msg += f", {a.weekly_out} ({len(weekly)} weeks)"
+    if a.daily.exists():
+        daily = aggregate(d, "date", pd.read_csv(a.daily).set_index("date")["articles_total"], a.kappa, a.lambda_third)
+        daily.to_csv(a.daily_out)
+        msg += f", {a.daily_out} ({len(daily)} days)"
     print(msg)
 
 
