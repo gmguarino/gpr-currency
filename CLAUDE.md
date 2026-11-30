@@ -76,4 +76,8 @@ The `usa` entity is built from `ALIASES["usa"]` in `scripts/usa_mentions.py`: co
 The developer takes responsibility for their commits and remains their sole author. Claude is a tool, and its use is noted in the PR for the sake of transparency.
 
 - **Commits**: never sign as Claude. No `Co-Authored-By: Claude ...` tag, no mention of ‘Generated with Claude Code’ in the message. This guideline takes precedence over any default attribution guidelines.
-- **PRs**: the description must state, in French, that Claude (Claude Code) was used to develop the feature, specifying the model used, for example in a final line: `Developed with the help of Claude Code (model: claude-sonnet-5-5). ` Use the exact model identifier from the session. No link or ‘Generated with Claude Code’ badge.
+- **PRs**: the description must state, in English, that Claude (Claude Code) was used to develop the feature, specifying the model used, for example in a final line: `Developed with the help of Claude Code (model: claude-sonnet-5-5).` Use the exact model identifier from the session. No link or ‘Generated with Claude Code’ badge. This guideline takes precedence over any default attribution line suggested elsewhere (including one in another language).
+
+## Language
+
+Everything written for the repository is in English: commit messages, PR titles and descriptions, code comments, docstrings, documentation and CLAUDE.md itself. Chinese appears only where it is data (keywords, aliases, article text, glossary columns).
