@@ -1,0 +1,35 @@
+﻿kind,group,pattern,english
+sanctioner_alias,eu,欧盟|欧洲联盟,European Union
+sanctioner_alias,eu,欧洲议会,European Parliament
+sanctioner_alias,eu,欧委会|欧盟委员会,European Commission
+sanctioner_alias,eu,布鲁塞尔,Brussels (metonym for the EU)
+sanctioner_alias,west,西方(?:国家|世界|各国|国|媒体|列强|政客|政府|势力|阵营|社会|七国|盟友|大国|舆论|制裁|反华|企业|公司|银行|金融),the West (Western countries / bloc / media / governments / sanctions / firms)
+sanctioner_alias,west,欧美|美欧,Europe and America / the Euro-American bloc
+sanctioner_alias,west,七国集团|G7,G7
+sanctioner_alias,west,北约|北大西洋公约组织,NATO
+sanction_keyword,,制裁,sanctions
+sanction_keyword,,关税,tariffs
+sanction_keyword,,出口管制,export controls
+sanction_keyword,,实体清单,Entity List (US export blacklist)
+sanction_keyword,,贸易战,trade war
+sanction_keyword,,贸易摩擦,trade friction / trade dispute
+sanction_keyword,,贸易保护主义|贸易壁垒,protectionism / trade barriers
+sanction_keyword,,脱钩|断供,decoupling / cutting off supply
+sanction_keyword,,封锁|禁运,blockade / embargo
+sanction_keyword,,禁令,ban / prohibition
+sanction_keyword,,反倾销|反补贴|双反,anti-dumping / countervailing duties
+sanction_keyword,,301调查|301条款,Section 301 investigation
+sanction_keyword,,长臂管辖,long-arm jurisdiction
+sanction_keyword,,黑名单|冻结资产,blacklist / asset freeze
+sanction_keyword,,汇率操纵,currency manipulation
+sanction_keyword,,美元霸权,dollar hegemony
+sanction_keyword,,金融战|货币战争|金融制裁,financial war / currency war / financial sanctions
+sanction_keyword,,债务上限|债务违约|主权债务,debt ceiling / default / sovereign debt
+sanction_keyword,,"冻结.{0,10}(?:储备|资产|资金|账户)|(?:储备|资产|资金|账户).{0,6}冻结",freeze of reserves / assets / accounts
+sanction_keyword,,SWIFT|环球银行金融电信协会,SWIFT
+sanction_keyword,,次级制裁|二级制裁,secondary sanctions
+sanction_keyword,,经济胁迫|经济制裁,economic coercion / economic sanctions
+sanction_keyword,,摘牌,delisting (of Chinese firms from US exchanges)
+sanction_keyword,,投资限制|投资审查|外国投资委员会|CFIUS,investment restrictions / screening / CFIUS
+sanction_keyword,,限制清单|管制清单|未经核实清单|军事最终用户,"restricted-party lists (incl. Unverified List, military end-user list)"
+sanction_keyword,,关税(?:战|升级)|加征|惩罚性,tariff war / additional (punitive) duties
