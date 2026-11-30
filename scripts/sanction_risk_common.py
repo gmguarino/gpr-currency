@@ -12,6 +12,10 @@ No parameter of any currency model enters the index. Weights and the threat mapp
 Aggregation: scripts/sanction_risk_aggregates.py. Scoring: scripts/score_sanction_risk.py.
 """
 
+import re
+
+from gpr_common import RISK_KEYWORDS
+
 # Identifies the wording of the prompt/schema. Stored with every result; score_sanction_risk.py refuses to mix versions.
 # Bump it whenever SYSTEM / TASK / RULES / the schemas change, then rescore (move old sanction_risk_* results aside).
 SANCTION_RISK_PROMPT_VERSION = "srus-v1"
@@ -55,6 +59,55 @@ def fin_severity(types: list[str], scope: str | None, use_scope: bool = True) ->
     """Same as ``severity`` but only financial types count (0 if the article has none)."""
     w = max((TYPE_WEIGHT[t] for t in types if t in FIN_TYPES), default=0.0)
     return w * _scope_mult(scope, use_scope)
+
+
+# ----------------------------------------------------------------------------------------------
+# Stage 1 (scripts/sanction_risk_candidates.py): an article is a candidate if it mentions a sanctioner (any tracked USA
+# entity, or an alias below) AND contains a sanction keyword anywhere (no proximity rule). Broad on purpose: the model
+# removes the false positives. Every pattern has an English translation (docs/sanction_risk_keywords.csv).
+
+# Allies as sanctioners. Kept apart from usa_mentions.ALIASES on purpose: ALIASES feed the monthly counts and the
+# articles_any_usa denominator of the GPR indices, which must not change.
+SANCTIONER_ALIASES: dict[str, list[tuple[str, str]]] = {
+    "eu": [
+        (r"欧盟|欧洲联盟", "European Union"),
+        (r"欧洲议会", "European Parliament"),
+        (r"欧委会|欧盟委员会", "European Commission"),
+        (r"布鲁塞尔", "Brussels (metonym for the EU)"),
+    ],
+    "west": [
+        (r"西方(?:国家|世界|各国|国|媒体|列强|政客|政府|势力|阵营|社会|七国|盟友|大国|舆论|制裁|反华|企业|公司|银行|金融)",
+         "the West (Western countries / bloc / media / governments / sanctions / firms)"),
+        (r"欧美|美欧", "Europe and America / the Euro-American bloc"),
+        (r"七国集团|G7", "G7"),
+        (r"北约|北大西洋公约组织", "NATO"),
+    ],
+}
+
+# Sanction terms beyond RISK_KEYWORDS["sanctions_trade"] and ["financial"] (which are reused as they are).
+EXTRA_SANCTION_KEYWORDS: list[tuple[str, str]] = [
+    (r"冻结.{0,10}(?:储备|资产|资金|账户)|(?:储备|资产|资金|账户).{0,6}冻结", "freeze of reserves / assets / accounts"),
+    (r"SWIFT|环球银行金融电信协会", "SWIFT"),
+    (r"次级制裁|二级制裁", "secondary sanctions"),
+    (r"经济胁迫|经济制裁", "economic coercion / economic sanctions"),
+    (r"摘牌", "delisting (of Chinese firms from US exchanges)"),
+    (r"投资限制|投资审查|外国投资委员会|CFIUS", "investment restrictions / screening / CFIUS"),
+    (r"限制清单|管制清单|未经核实清单|军事最终用户", "restricted-party lists (incl. Unverified List, military end-user list)"),
+    (r"关税(?:战|升级)|加征|惩罚性", "tariff war / additional (punitive) duties"),
+]
+
+
+def _compile(patterns: list[str]) -> re.Pattern[str]:
+    return re.compile("|".join(f"(?:{p})" for p in patterns))
+
+
+def sanction_keywords() -> list[tuple[str, str]]:
+    """All stage-1 sanction patterns with their English translation."""
+    return [*RISK_KEYWORDS["sanctions_trade"], *RISK_KEYWORDS["financial"], *EXTRA_SANCTION_KEYWORDS]
+
+
+SANCTION_ALL = _compile([p for p, _ in sanction_keywords()])
+SANCTIONER_PATTERNS: dict[str, re.Pattern[str]] = {k: _compile([p for p, _ in v]) for k, v in SANCTIONER_ALIASES.items()}
 
 
 # ----------------------------------------------------------------------------------------------

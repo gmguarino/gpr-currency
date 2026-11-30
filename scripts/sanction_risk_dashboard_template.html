@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R^US: perceived sanction risk</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface: #fcfcfb;
+    --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.10);
+    --s1: #2a78d6; --ctx: #b3b2aa; --wash: rgba(11,11,11,.05); --alert: #d9822b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19;
+      --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+      --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
+      --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19;
+    --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
+    --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 16px 56px; }
+  h1 { font-size: 24px; margin: 0 0 4px; font-weight: 650; letter-spacing: -.01em; }
+  h2 { font-size: 16px; margin: 0; font-weight: 600; }
+  .sub { color: var(--ink2); margin: 0 0 20px; }
+  .muted { color: var(--muted); }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 16px; }
+  .filters .lbl { color: var(--ink2); font-size: 13px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .seg button {
+    font: inherit; font-size: 13px; color: var(--ink2); background: transparent; border: 0;
+    padding: 6px 12px; cursor: pointer; border-right: 1px solid var(--border);
+  }
+  .seg button:last-child { border-right: 0; }
+  .seg button:hover { background: var(--wash); }
+  .seg button[aria-pressed="true"] { color: var(--ink); font-weight: 600; background: var(--wash); box-shadow: inset 0 -2px 0 var(--s1); }
+  button:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+
+  .kpis { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .tile, .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .tile { padding: 14px 16px; }
+  .tile .k { color: var(--ink2); font-size: 13px; }
+  .tile .v { font-size: 26px; font-weight: 600; margin-top: 2px; }
+  .tile .n { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .tile.hero .v { font-size: 56px; line-height: 1.1; font-weight: 650; letter-spacing: -.02em; }
+  .card { padding: 16px; margin-bottom: 16px; }
+  .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 16px; margin-bottom: 8px; }
+  .card-head p { margin: 2px 0 0; color: var(--ink2); font-size: 13px; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 4px; font-size: 13px; color: var(--ink2); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
+
+  .chart { position: relative; width: 100%; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 2; min-width: 150px; max-width: 320px;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.12); display: none;
+  }
+  .tip .t { color: var(--ink2); margin-bottom: 4px; }
+  .tip .r { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+  .tip .r i { width: 12px; height: 2px; flex: none; border-radius: 1px; }
+  .tip .r b { font-weight: 650; font-size: 13px; }
+  .tip .r span { color: var(--ink2); }
+  .tip .evh { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--grid); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 20px; }
+  .facet h3 { font-size: 14px; margin: 0; font-weight: 600; }
+  .facet .zh { color: var(--muted); font-size: 12px; }
+  .facet .pk { color: var(--ink2); font-size: 12px; margin: 2px 0 2px; }
+
+  details { margin-top: 4px; }
+  summary { cursor: pointer; color: var(--ink2); padding: 6px 0; font-size: 13px; }
+  .tablewrap { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { position: sticky; top: 0; background: var(--surface); color: var(--ink2); font-weight: 600; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 12px; }
+
+  @media (max-width: 760px) {
+    .kpis { grid-template-columns: 1fr 1fr; }
+    .tile.hero { grid-column: 1 / -1; }
+    .tile.hero .v { font-size: 48px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>How much does People's Daily convey that China may be sanctioned?</h1>
+  <p class="sub" id="sub"></p>
+
+  <div class="filters" role="group" aria-label="Controls">
+    <span class="lbl">Date range</span>
+    <div class="seg" id="range"></div>
+    <span class="filters-g" style="display:contents">
+      <span class="lbl">Aggregation</span>
+      <div class="seg" id="gran" role="group" aria-label="Aggregation"></div>
+    </span>
+    <span class="lbl" title="P = 1 - exp(-kappa F)">&kappa; (probability scale)</span>
+    <div class="seg" id="kappa" role="group" aria-label="kappa"></div>
+    <span class="lbl" title="Weight of articles that draw a lesson from sanctions on a third country">&lambda; (third-country lessons)</span>
+    <div class="seg" id="lambda" role="group" aria-label="lambda"></div>
+  </div>
+
+  <section class="kpis" id="kpis" aria-label="Summary for the selected range"></section>
+
+  <section class="card" aria-labelledby="h-main">
+    <div class="card-head">
+      <div>
+        <h2 id="h-main">R<sup>US</sup>: perceived risk of US and allied sanctions on China</h2>
+        <p id="main-desc"></p>
+      </div>
+      <div class="seg" id="metric" role="group" aria-label="Metric"></div>
+    </div>
+    <div class="legend" id="main-legend"></div>
+    <div class="chart" id="main-chart"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-thr">
+    <div class="card-head">
+      <div>
+        <h2 id="h-thr">Articles by threat level</h2>
+        <p id="thr-desc"></p>
+      </div>
+    </div>
+    <div class="grid" id="facets"></div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Table view of the selected range</summary>
+      <div class="tablewrap"><table id="tbl"></table></div>
+    </details>
+  </section>
+
+  <p class="note" id="note"></p>
+</main>
+
+<script>
+const DATA = { month: __DATA__, week: __WEEKLY__ };  // week is null when no weekly CSV was built
+const META = __META__;
+const Z_MIN = 1.5;  // shade periods at least this many standard deviations from the trailing mean (full shade at 3)
+let D, N, W, ZW, UNIT, PER_YEAR;
+function setGran(g) {
+  UNIT = g; D = DATA[g]; D.p = g === 'month' ? D.month : D.week_start; N = D.p.length;
+  W = g === 'month' ? 3 : 4; PER_YEAR = g === 'month' ? 12 : 52; ZW = PER_YEAR;
+}
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtPeriod = p => p.length === 7 ? MON[+p.slice(5) - 1] + ' ' + p.slice(0, 4)
+  : +p.slice(8) + ' ' + MON[+p.slice(5, 7) - 1] + ' ' + p.slice(0, 4);
+function labelYear(p) {
+  if (p.length === 7) return +p.slice(0, 4);
+  const d = new Date(p + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 3); return d.getUTCFullYear();
+}
+const nf = new Intl.NumberFormat('en');
+const sum = (a, i, j) => { let s = 0; for (let k = i; k < j; k++) s += a[k]; return s; };
+
+const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda };
+const KAPPAS = [0.5, 1, 2, 5], LAMBDAS = [0, 0.5, 1];
+
+// R^US over the periods [i, j): ratios of window sums, so rolling averages are exact.
+// tau-sums = direct + lambda x lesson, so kappa and lambda can be changed here without rescoring.
+function agg(i, j) {
+  const t = name => sum(D[name + '_direct'], i, j) + state.lambda * sum(D[name + '_lesson'], i, j);
+  const tot = sum(D.articles_total, i, j);
+  const r = { tot };
+  for (const [sfx, a, b] of [['', 'sum_tau', 'sum_tau_v'], ['f', 'sum_tau_fin', 'sum_tau_v_fin']]) {
+    const tau = t(a), tv = t(b);
+    const F = tau / tot, I = tau > 1e-12 ? tv / tau : null, P = 1 - Math.exp(-state.kappa * F);
+    r['tau' + sfx] = tau; r['F' + sfx] = F; r['I' + sfx] = I; r['P' + sfx] = P; r['R' + sfx] = I == null ? 0 : P * I;  // no threat: P = 0, so R = 0
+  }
+  return r;
+}
+const METRICS = {
+  R: { name: 'R^US', desc: 'R = P x I: the perceived probability of being sanctioned times the perceived severity of the measures, shown x1000. P = 1 - exp(-κF), F = threat-weighted share of the month\'s articles about US or allied measures against China; I = their average severity (financial freeze 1.0 ... individual sanctions 0.1, times scope).',
+       val: i => agg(i, i + 1).R * 1000, roll: i => agg(i - W + 1, i + 1).R * 1000, fmt: v => v.toFixed(2), tick: v => v },
+  Rf: { name: 'Financial R', desc: 'The same index restricted to financial measures (reserve or asset freezes, SWIFT cut-off, blocking sanctions on banks), x1000. This is the sub-index to compare with a model\'s freeze probability.',
+       val: i => agg(i, i + 1).Rf * 1000, roll: i => agg(i - W + 1, i + 1).Rf * 1000, fmt: v => v.toFixed(2), tick: v => v },
+  P: { name: 'Probability P', desc: 'Perceived probability of sanctions, P = 1 - exp(-κF), where F is the threat-weighted number of relevant articles divided by all articles. Shown in percent.',
+       val: i => agg(i, i + 1).P * 100, roll: i => agg(i - W + 1, i + 1).P * 100, fmt: v => v.toFixed(2) + '%', tick: v => v + '%' },
+  I: { name: 'Severity I', desc: 'Average severity of the measures discussed, weighted by threat (0 to 1): financial freeze 1.0, blocking sanctions on banks 0.8, export controls 0.5, investment bans 0.4, tariffs 0.3, individual sanctions 0.1, times 0.5 for a single firm or 0.8 for a sector. Blank when no relevant article conveys a threat.',
+       val: i => agg(i, i + 1).I, roll: i => agg(i - W + 1, i + 1).I, fmt: v => v.toFixed(2), tick: v => v },
+  n: { name: 'Relevant articles', desc: 'Number of articles about US or allied sanctions on China, the China camp, or a third-country lesson (every threat level, before weighting).',
+       val: i => D.n_relevant[i], roll: i => sum(D.n_relevant, i - W + 1, i + 1) / W, fmt: v => nf.format(Math.round(v)), tick: v => nf.format(v) },
+};
+const RANGES = [
+  { id: 'all', label: 'All years', years: null }, { id: '10', label: 'Last 10 years', years: 10 },
+  { id: '5', label: 'Last 5 years', years: 5 }, { id: '3', label: 'Last 3 years', years: 3 },
+];
+const THREATS = [
+  { k: 1, label: 'Threat 1: in principle', zh: '反对单边制裁, 长臂管辖', d: 'generic mention or condemnation of sanctions' },
+  { k: 2, label: 'Threat 2: threatened', zh: '威胁, 提案, 法案, 调查', d: 'threat, proposal, bill or investigation against China' },
+  { k: 3, label: 'Threat 3: imposed', zh: '宣布, 生效, 即将实施', d: 'new measures announced, in force or imminent' },
+];
+const i0 = () => { const y = RANGES.find(r => r.id === state.range).years; return y == null ? 0 : Math.max(0, N - Math.round(y * PER_YEAR)); };
+
+// ---------- helpers ----------
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs = {}, parent, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function h(tag, props = {}, text) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function niceTicks(max, n) {
+  if (max <= 0) return [0, 1];
+  const raw = max / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(c => c * mag).find(s => s >= raw);
+  const out = [];
+  for (let v = 0; v < max + step * 0.999; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+
+// ---------- generic line chart ----------
+function lineChart(host, cfg) {
+  host.replaceChildren();
+  const W = host.clientWidth || 600, H = cfg.height;
+  const m = { l: cfg.ml || 44, r: cfg.mr || 12, t: 12, b: 26 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const n = cfg.months.length;
+  let max = 0;
+  cfg.series.forEach(s => s.vals.forEach(v => { if (v != null && v > max) max = v; }));
+  const lo = cfg.domain ? cfg.domain[0] : 0;  // fixed domain or zero-based
+  const ticks = cfg.domain ? cfg.domainTicks : niceTicks(max, cfg.ticks || 4);
+  const top = ticks[ticks.length - 1];
+  const X = i => m.l + (n === 1 ? pw / 2 : i * pw / (n - 1));
+  const Y = v => m.t + ph - (v - lo) / (top - lo) * ph;
+
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', tabindex: 0,
+    'aria-label': cfg.aria }, host);
+
+  if (cfg.shade) {  // background shading: deviation from the trailing mean, in standard deviations
+    const half = n === 1 ? pw / 2 : pw / (n - 1) / 2;
+    cfg.shade.forEach((z, i) => {
+      if (z == null || Math.abs(z) < Z_MIN) return;
+      const x0 = Math.max(m.l, X(i) - half), x1 = Math.min(W - m.r, X(i) + half);
+      el('rect', { x: x0, y: m.t, width: Math.max(0, x1 - x0), height: ph, fill: 'var(--alert)',
+        opacity: (0.10 + 0.32 * Math.min(1, (Math.abs(z) - Z_MIN) / (3 - Z_MIN))).toFixed(3) }, svg);
+    });
+  }
+
+  ticks.forEach(t => {
+    el('line', { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: t === lo ? 'var(--axis)' : 'var(--grid)', 'stroke-width': 1 }, svg);
+    el('text', { x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--muted)' }, svg, cfg.tickFmt(t));
+  });
+  const years = Math.ceil(n / PER_YEAR), step = Math.max(1, Math.ceil(years * 44 / pw));
+  cfg.months.forEach((mo, i) => {  // a year label where the year changes (or the range starts in January)
+    const y = labelYear(mo);
+    const starts = i > 0 ? y !== labelYear(cfg.months[i - 1]) : y === +mo.slice(0, 4) && mo.slice(5, 7) === '01';
+    if (starts && y % step === 0) {
+      el('text', { x: X(i), y: H - 6, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--muted)' }, svg, String(y));
+    }
+  });
+
+  (cfg.events || []).forEach(ev => {
+    const i = cfg.months.indexOf(ev.month);
+    if (i < 0) return;
+    el('line', { x1: X(i), x2: X(i), y1: m.t, y2: m.t + ph, stroke: 'var(--axis)', 'stroke-width': 1 }, svg);
+    const left = X(i) > W - m.r - 120;
+    el('text', { x: X(i) + (left ? -4 : 4), y: m.t + ph - 6, 'text-anchor': left ? 'end' : 'start',
+      'font-size': 11, fill: 'var(--muted)' }, svg, ev.label);
+  });
+
+  cfg.series.forEach((s, si) => {
+    let d = '', started = false, first = null, last = null;
+    s.vals.forEach((v, i) => {
+      if (v == null) { started = false; return; }
+      d += (started ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1);
+      started = true; if (first == null) first = i; last = i;
+    });
+    if (cfg.area && si === 0 && first != null) {
+      el('path', { d: d + `L${X(last).toFixed(1)} ${Y(lo)}L${X(first).toFixed(1)} ${Y(lo)}Z`, fill: s.color, opacity: .10 }, svg);
+    }
+    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, ...(s.dash ? { 'stroke-dasharray': s.dash } : {}), 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+    if (s.endDot && last != null) {
+      el('circle', { cx: X(last), cy: Y(s.vals[last]), r: 4, fill: s.color, stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
+      if (s.endLabel) el('text', { x: X(last) + 9, y: Y(s.vals[last]) + 4, 'font-size': 12, 'font-weight': 600, fill: 'var(--ink)' }, svg, cfg.fmt(s.vals[last]));
+    }
+  });
+
+  if (cfg.peakSeries != null) {
+    const s = cfg.series[cfg.peakSeries];
+    let pi = 0; s.vals.forEach((v, i) => { if (v != null && v > s.vals[pi]) pi = i; });
+    el('circle', { cx: X(pi), cy: Y(s.vals[pi]), r: 4, fill: s.color, stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
+    if (cfg.peakLabel) {
+      const x = X(pi), anchor = x > W - m.r - 110 ? 'end' : x < m.l + 110 ? 'start' : 'middle';
+      el('text', { x, y: Y(s.vals[pi]) - 9, 'text-anchor': anchor, 'font-size': 12, 'font-weight': 600, fill: 'var(--ink)' },
+        svg, `${cfg.fmt(s.vals[pi])} · ${fmtPeriod(cfg.months[pi])}`);
+    }
+  }
+
+  // hover layer
+  const cross = el('line', { y1: m.t, y2: m.t + ph, stroke: 'var(--muted)', 'stroke-width': 1, visibility: 'hidden' }, svg);
+  const dots = cfg.series.map(s => el('circle', { r: 4, fill: s.color, stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' }, svg));
+  const tip = h('div', { className: 'tip' }); host.appendChild(tip);
+  let cur = null;
+  function show(i) {
+    cur = i;
+    cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
+    tip.replaceChildren(h('div', { className: 't' }, fmtPeriod(cfg.months[i])));
+    cfg.series.forEach((s, si) => {
+      const v = s.vals[i];
+      if (v == null) { dots[si].setAttribute('visibility', 'hidden'); return; }
+      dots[si].setAttribute('cx', X(i)); dots[si].setAttribute('cy', Y(v)); dots[si].setAttribute('visibility', 'visible');
+      const row = h('div', { className: 'r' });
+      const key = h('i'); key.style.background = s.color;
+      row.append(key, h('b', {}, cfg.fmt(v)), h('span', {}, s.name));
+      tip.appendChild(row);
+    });
+    const z = cfg.shade ? cfg.shade[i] : null;
+    if (z != null) {
+      tip.appendChild(h('div', { className: 't evh' },
+        `${z >= 0 ? '+' : '−'}${Math.abs(z).toFixed(1)} σ vs the previous ${ZW} ${UNIT}s`));
+    }
+    tip.style.display = 'block';
+    tip.style.left = '0px';
+    const w = tip.offsetWidth, x = X(i);
+    tip.style.left = (x + 14 + w > W ? x - 14 - w : x + 14) + 'px';
+    tip.style.top = (m.t + 4) + 'px';
+  }
+  function hide() { cur = null; cross.setAttribute('visibility', 'hidden'); dots.forEach(d => d.setAttribute('visibility', 'hidden')); tip.style.display = 'none'; }
+  const idxAt = e => {
+    const r = svg.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (W / r.width);
+    return Math.max(0, Math.min(n - 1, Math.round((x - m.l) / pw * (n - 1))));
+  };
+  svg.addEventListener('pointermove', e => show(idxAt(e)));
+  svg.addEventListener('pointerleave', hide);
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const base = cur == null ? n - 1 : cur;
+      show(Math.max(0, Math.min(n - 1, base + (e.key === 'ArrowRight' ? 1 : -1))));
+    } else if (e.key === 'Escape') hide();
+  });
+}
+
+// ---------- render ----------
+// z-score of each period against the mean and standard deviation of the `win` periods before it (null values are skipped)
+function zScores(vals, win) {
+  return vals.map((v, i) => {
+    if (i < win || v == null) return null;
+    let s = 0, q = 0, c = 0;
+    for (let k = i - win; k < i; k++) if (vals[k] != null) { s += vals[k]; q += vals[k] * vals[k]; c++; }
+    if (c < win / 2) return null;
+    const mean = s / c, sd = Math.sqrt(Math.max(0, q / c - mean * mean));
+    return sd > 1e-9 ? (v - mean) / sd : 0;
+  });
+}
+function renderAll() {
+  const a = i0(), months = D.p.slice(a), M = METRICS[state.metric], r = agg(a, N);
+  document.getElementById('sub').textContent =
+    `${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} · ${nf.format(r.tot)} articles · ${UNIT === 'month' ? 'monthly' : 'weekly'} view · κ = ${state.kappa}, λ = ${state.lambda}`;
+  let pk = a, pkv = -1;
+  for (let i = a; i < N; i++) { const v = METRICS.R.val(i); if (v > pkv) { pkv = v; pk = i; } }
+  const kp = document.getElementById('kpis'); kp.replaceChildren();
+  [
+    { cls: 'hero', k: 'R^US (x1000), selected range', v: (r.R * 1000).toFixed(2), n: 'Perceived probability x severity, from the range totals' },
+    { k: 'Financial R (x1000)', v: (r.Rf * 1000).toFixed(2), n: 'Freezes, SWIFT, blocking sanctions only' },
+    { k: 'Relevant articles', v: nf.format(sum(D.n_relevant, a, N)), n: `of ${nf.format(r.tot)} published` },
+    { k: 'Threat 3 articles', v: nf.format(sum(D.n_threat3, a, N)), n: 'Measures announced, in force or imminent' },
+    { k: 'Peak ' + UNIT, v: fmtPeriod(D.p[pk]), n: 'R = ' + pkv.toFixed(2) + ' (x1000)' },
+  ].forEach(t => {
+    const d = h('div', { className: 'tile ' + (t.cls || '') });
+    d.append(h('div', { className: 'k' }, t.k), h('div', { className: 'v' }, t.v), h('div', { className: 'n' }, t.n));
+    kp.appendChild(d);
+  });
+  document.getElementById('main-desc').textContent = M.desc.replace(/month/g, UNIT) +
+    ` The background is shaded where a ${UNIT}'s value deviates by ${Z_MIN} or more standard deviations from the mean of the previous ${ZW} ${UNIT}s; the shade deepens up to 3 σ.`;
+  document.getElementById('thr-desc').textContent = `Articles per ${UNIT} by the strength of the threat they convey to China. Each chart has its own vertical scale.`;
+  const lg = document.getElementById('main-legend'); lg.replaceChildren();
+  [[UNIT === 'month' ? 'Monthly' : 'Weekly', 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]].forEach(([name, c, dashed]) => {
+    const s = h('span'); const i = h('i');
+    if (dashed) { i.style.background = 'none'; i.style.borderTop = `2px dashed ${c}`; i.style.height = '0'; } else i.style.background = c;
+    s.append(i, name); lg.appendChild(s);
+  });
+  const sh = h('span'); const si = h('i'); si.style.background = 'var(--alert)'; si.style.opacity = '.45';
+  sh.append(si, `Shaded: ≥ ${Z_MIN} σ from the mean of the previous ${ZW} ${UNIT}s (darker = larger deviation)`); lg.appendChild(sh);
+
+  const cols = [[UNIT === 'month' ? 'Month' : 'Week of', i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
+    ['Relevant', i => nf.format(D.n_relevant[i])], ['Threat 1', i => D.n_threat1[i]], ['Threat 2', i => D.n_threat2[i]], ['Threat 3', i => D.n_threat3[i]],
+    ['P', i => (agg(i, i + 1).P * 100).toFixed(2) + '%'], ['I', i => { const v = agg(i, i + 1).I; return v == null ? '–' : v.toFixed(2); }],
+    ['R x1000', i => (agg(i, i + 1).R * 1000).toFixed(2)], ['Financial R x1000', i => (agg(i, i + 1).Rf * 1000).toFixed(2)]];
+  const tbl = document.getElementById('tbl'); tbl.replaceChildren();
+  const thead = h('thead'), hr = h('tr'); cols.forEach(c => hr.appendChild(h('th', {}, c[0]))); thead.appendChild(hr);
+  const tb = h('tbody');
+  for (let i = N - 1; i >= a; i--) { const tr = h('tr'); cols.forEach(c => tr.appendChild(h('td', {}, c[1](i)))); tb.appendChild(tr); }
+  tbl.append(thead, tb);
+  drawCharts();
+}
+function drawCharts() {
+  const a = i0(), months = D.p.slice(a), M = METRICS[state.metric];
+  const vals = [], avg = [];
+  for (let i = a; i < N; i++) { vals.push(M.val(i)); avg.push(i >= W - 1 ? M.roll(i) : null); }
+  const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
+  lineChart(document.getElementById('main-chart'), {
+    months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(all, ZW).slice(a),
+    aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
+    series: [
+      { name: UNIT === 'month' ? 'Monthly' : 'Weekly', color: 'var(--s1)', vals },
+      { name: `${W}-${UNIT} average`, color: 'var(--ink)', dash: '7 5', vals: avg, endDot: true, endLabel: true },
+    ],
+  });
+  const fc = document.getElementById('facets');
+  if (!fc.children.length) {
+    THREATS.forEach(t => {
+      const f = h('div', { className: 'facet' });
+      const head = h('h3', {}, t.label); head.appendChild(h('span', { className: 'zh' }, '  ' + t.zh));
+      f.append(head, h('div', { className: 'pk', id: 'pk-' + t.k }), h('div', { className: 'chart', id: 'fc-' + t.k }));
+      fc.appendChild(f);
+    });
+  }
+  THREATS.forEach(t => {
+    const v = D['n_threat' + t.k].slice(a);
+    let pi = 0; v.forEach((x, i) => { if (x > v[pi]) pi = i; });
+    document.getElementById('pk-' + t.k).textContent =
+      v[pi] > 0 ? `${t.d} · peak ${nf.format(v[pi])} in ${fmtPeriod(months[pi])} · ${nf.format(v.reduce((x, y) => x + y, 0))} total` : `${t.d} · none in range`;
+    lineChart(document.getElementById('fc-' + t.k), {
+      months, height: 150, ticks: 2, ml: 36, fmt: x => nf.format(x) + ' articles', tickFmt: x => nf.format(x), area: true, peakSeries: 0,
+      aria: `${t.label}: articles per ${UNIT}.`, series: [{ name: t.label, color: 'var(--s1)', vals: v, endDot: true }],
+    });
+  });
+}
+function segment(host, items, current, onPick) {
+  host.replaceChildren();
+  items.forEach(([key, label]) => {
+    const b = h('button', { type: 'button' }, label);
+    b.setAttribute('aria-pressed', key === current);
+    b.onclick = () => { onPick(key); segment(host, items, key, onPick); };
+    host.appendChild(b);
+  });
+}
+function buildControls() {
+  segment(document.getElementById('range'), RANGES.map(x => [x.id, x.label]), state.range, k => { state.range = k; renderAll(); });
+  if (!DATA.week) document.getElementById('gran').closest('.filters-g').style.display = 'none';
+  segment(document.getElementById('gran'), [['month', 'Monthly'], ['week', 'Weekly']], state.gran, k => { state.gran = k; setGran(k); renderAll(); });
+  segment(document.getElementById('metric'), Object.keys(METRICS).map(k => [k, METRICS[k].name]), state.metric, k => { state.metric = k; renderAll(); });
+  segment(document.getElementById('kappa'), KAPPAS.map(k => [k, String(k)]), state.kappa, k => { state.kappa = k; renderAll(); });
+  segment(document.getElementById('lambda'), LAMBDAS.map(k => [k, String(k)]), state.lambda, k => { state.lambda = k; renderAll(); });
+  document.getElementById('note').innerHTML =
+    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Weekly periods start on Monday.`;
+}
+setGran('month');
+buildControls();
+renderAll();
+let rz; new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(drawCharts, 80); }).observe(document.querySelector('main'));
+</script>
+</body>
+</html>

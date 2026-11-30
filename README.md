@@ -194,7 +194,7 @@ The GPU deployment below applies unchanged (run `score_gpr.py` instead of `score
 
 ## R^US sanction-risk index
 
-R^US measures China's **perceived risk of being sanctioned by the US and its allies**, as conveyed by People's Daily. It is built only from the text (no parameter of any currency model enters it), so it can validate such a model. It is separate from the "sanction risk" metrics of the GPR index above.
+R^US measures China's **perceived risk of being sanctioned by the US and its allies**, as conveyed by People's Daily. It is built only from the text (no parameter of any currency model enters it), so it can validate such a model. It is separate from the "sanction risk" metrics of the GPR index above. A plain-language explanation of the method is in [`docs/sanction_risk_method.md`](docs/sanction_risk_method.md); every keyword with its translation and its place in the code is in [`docs/keywords.md`](docs/keywords.md).
 
 **Definition.** For each month (or week) *t*, D = all articles (`articles_total`) and S = relevant articles: measures by the US or its allies (EU, UK, Japan, Australia, Canada, South Korea, NATO, G7) whose target is China, Chinese entities or the China camp (Russia, Iran, North Korea...), or a *third-country lesson* (sanctions on a third country, e.g. the 2022 Russian reserve freeze, that the article explicitly links to China's exposure). Chinese counter-sanctions (反制裁, 不可靠实体清单) are excluded. Each article in S gets:
 
@@ -214,9 +214,10 @@ Then, per period: `F = sum(tau) / |D|` (fear), `I = sum(tau v) / sum(tau)` (fear
 
 The CSVs hold the window-additive sums (`n_relevant`, `n_threat0..3`, `sum_tau`, `sum_tau_v`, `sum_tau_fin`, `sum_tau_v_fin`, `articles_total`) as well as `F, I, P, R` and `*_fin`, so rolling averages are ratios of window sums. The sums are also split into `*_direct` and `*_lesson`: `sum_tau = sum_tau_direct + lambda x sum_tau_lesson`, so lambda can be changed from the CSV.
 
-**Run order** (from the laptop: the repo and `data/` are local; the GPU box only serves the model through the SSH tunnel `ssh -N -L 8000:localhost:8000 ubuntu@<ip>`). Stage 1 (`gpr_candidates.py`) is reused unchanged: articles whose risk categories include `sanctions_trade` or `financial` (about 3.6k of the 10k candidates) go to the model.
+**Run order** (from the laptop: the repo and `data/` are local; the GPU box only serves the model through the SSH tunnel `ssh -N -L 8000:localhost:8000 ubuntu@<ip>`). Stage 1 is its own script, `sanction_risk_candidates.py` (a few minutes, no model): an article is a candidate if it mentions a **sanctioner**, meaning any tracked USA entity or an alias for the **EU** or **the West** (欧盟, 欧洲议会, 西方国家, 欧美, 七国集团, 北约...), **and** contains a **sanction keyword anywhere** in the article (no proximity rule). The sanction keywords are the `sanctions_trade` and `financial` keywords of the GPR filter plus a few extras (asset freezes, SWIFT, secondary sanctions, delisting, investment screening, restricted-party lists); the full list with English translations is `docs/sanction_risk_keywords.csv` (regenerate with `export_risk_keywords.py` after editing `sanction_risk_common.py`). The EU/West aliases live in `sanction_risk_common.py`, not in `ALIASES`, so the monthly counts and the GPR denominators do not change. The GPR pipeline (`gpr_candidates.py`, proximity rule) is untouched.
 
 ```bash
+uv run python scripts/sanction_risk_candidates.py --recall-sample 300   # stage 1 (add --recall-sample for a recall check)
 uv run python scripts/score_sanction_risk.py --limit 20 --wait     # smoke test; --wait waits for the tunnel/server
 uv run python scripts/score_sanction_risk.py --wait                # all selected candidates, resumable
 uv run python scripts/sanction_risk_aggregates.py                  # -> sanction_risk_monthly.csv / _weekly.csv
@@ -224,7 +225,9 @@ uv run python scripts/sanction_risk_aggregates.py --kappa 2 --lambda-third 0.3 -
 uv run python scripts/sanction_risk_events.py                      # R and R_fin around the events of reference/sanctions_events.csv and 2022-02/03
 ```
 
-`score_sanction_risk.py` takes the same options as `score_gpr.py` (`--base-url --model --concurrency --limit --wait --extra-body --inputs --out --csv-out --summary-only`) plus `--categories` (stage-1 categories to score). Prompt wording, schema and `SANCTION_RISK_PROMPT_VERSION = "srus-v1"` are in `sanction_risk_common.py`; the version is stored with every result and the script refuses to resume on another one (bump it after any prompt/schema change and move old `sanction_risk_*` files aside). The event check also prints the correlation of R with the GPR-pipeline sanction index when `gpr_monthly.csv` exists. The dashboard does not show R^US yet.
+`score_sanction_risk.py` takes the same options as `score_gpr.py` (`--base-url --model --concurrency --limit --wait --extra-body --inputs --out --csv-out --summary-only`) and reads `sanction_risk_inputs.jsonl`. Recall check of stage 1: score the sample with `--inputs data/processed/sanction_risk_recall_sample.jsonl --out data/processed/sanction_risk_recall_scores.jsonl --csv-out data/processed/sanction_risk_recall_scores.csv`; if more than a few percent come back relevant with threat 2 or 3, widen the keywords. Results are keyed by article id and the prompt version is unchanged, so earlier scores are kept when stage 1 is rerun and only the new candidates are scored. Prompt wording, schema and `SANCTION_RISK_PROMPT_VERSION = "srus-v1"` are in `sanction_risk_common.py`; the version is stored with every result and the script refuses to resume on another one (bump it after any prompt/schema change and move old `sanction_risk_*` files aside). The event check also prints the correlation of R with the GPR-pipeline sanction index when `gpr_monthly.csv` exists. The dashboard is separate from the main one (next paragraph).
+
+**Dashboard.** `uv run python scripts/build_sanction_risk_dashboard.py` embeds `sanction_risk_monthly.csv` / `_weekly.csv` into `scripts/sanction_risk_dashboard_template.html` and writes `docs/sanction_risk_dashboard.html` (self-contained, light/dark, same look as the main dashboard): R^US, financial R, probability P, severity I and relevant-article count, monthly or weekly, with a 3-month / 4-week dashed average, the volatility shading of the main dashboard, per-threat-level article counts, a table view, and in-browser controls for kappa (0.5, 1, 2, 5) and lambda (0, 0.5, 1), recomputed from the additive `*_direct` / `*_lesson` sums, so no rescoring or re-aggregation is needed to explore them. The scope multiplier is fixed by the aggregation step (`--no-scope` there). `--lambda-third` sets the initial lambda. Rerun `sanction_risk_aggregates.py` then this script after any new scores.
 
 **Validating the classifier by hand** (all local, no model needed):
 
@@ -469,7 +472,9 @@ scripts/
   score_gpr.py                             stage 2: batch GPR scoring against a vLLM/OpenAI-compatible server
   gpr_aggregates.py                        monthly/weekly GPR sums from the scores
   export_risk_keywords.py                  risk keyword glossary with English translations
-  sanction_risk_common.py                  R^US prompt (srus-v1), schema and severity/scope weights
+  export_keywords_doc.py                   docs/keywords.md: all keywords by category, translation, location in the code
+  sanction_risk_common.py                  R^US stage-1 aliases/keywords, prompt (srus-v1), schema and severity/scope weights
+  sanction_risk_candidates.py              R^US stage 1: sanctioner (USA/EU/West) + sanction keyword anywhere
   score_sanction_risk.py                   R^US: classify sanction measures against China per candidate article
   sanction_risk_aggregates.py              R^US monthly/weekly sums and F, I, P, R, R_fin
   sanction_risk_label_sample.py            hand-labelling sample and agreement evaluation

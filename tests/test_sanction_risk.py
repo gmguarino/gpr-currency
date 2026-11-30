@@ -135,12 +135,14 @@ def test_score_one_with_mock(monkeypatch):
     assert sc.score_one(art, args())["error"] == "HTTP 500"
 
 
-def test_select_articles_by_category(tmp_path):
-    cand = tmp_path / "c.csv"
-    pd.DataFrame({"article_id": ["1", "2", "3"], "risk_categories": ["sanctions_trade;tension_diplomacy", "military_security", "financial"]}
-                 ).to_csv(cand, index=False)
-    arts = [{"id": i} for i in "123"]
-    assert [x["id"] for x in sc.select_articles(arts, cand, ["sanctions_trade", "financial"])] == ["1", "3"]
+def test_stage1_aliases_and_keywords():
+    assert c.SANCTIONER_PATTERNS["eu"].search("欧盟对华加征关税") and c.SANCTIONER_PATTERNS["west"].search("西方国家制裁俄罗斯")
+    assert c.SANCTIONER_PATTERNS["west"].search("欧美") and c.SANCTIONER_PATTERNS["west"].search("北约")
+    for neg in ("中西方文化交流", "西方极乐世界", "欧洲杯"):  # not the West / EU as an actor
+        assert not any(p.search(neg) for p in c.SANCTIONER_PATTERNS.values())
+    for kw in ("制裁", "关税", "冻结俄罗斯外汇储备", "SWIFT", "次级制裁", "出口管制", "摘牌"):
+        assert c.SANCTION_ALL.search(kw), kw
+    assert not c.SANCTION_ALL.search("文化交流活动")
 
 
 def test_summarise_and_resume(tmp_path):

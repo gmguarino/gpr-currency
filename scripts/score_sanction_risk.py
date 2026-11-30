@@ -1,7 +1,7 @@
 """Stage 2 of R^US: classify the sanction measures against China that each candidate article describes.
 
-Takes the stage-1 candidates (data/processed/gpr_inputs.jsonl from gpr_candidates.py) whose risk categories include
-sanctions_trade or financial (see gpr_candidates.csv) and sends each excerpt to an OpenAI-compatible chat server such
+Takes the stage-1 candidates (data/processed/sanction_risk_inputs.jsonl from sanction_risk_candidates.py: articles
+mentioning the USA, the EU or the West and a sanction keyword) and sends each excerpt to an OpenAI-compatible chat server such
 as the vLLM server started by deploy/serve_vllm.sh (reached through the SSH tunnel on localhost:8000). The model only
 classifies the measures (relevance, sanctioner, target, threat 0-3, types, scope, flags); the weights that turn this into
 an index are in sanction_risk_common.py, so they can change without rescoring.
@@ -31,16 +31,6 @@ from score_gpr import wait_for_server
 from score_sentiment import check_prompt_version, chat_json, ensure_trailing_newline, read_jsonl
 
 PROC = Path("data/processed")
-
-
-def select_articles(articles: list[dict], candidates: Path, categories: list[str]) -> list[dict]:
-    """Keep the articles whose stage-1 risk categories include any of ``categories``."""
-    if not candidates.exists():
-        raise SystemExit(f"{candidates} not found: run scripts/gpr_candidates.py first.")
-    c = pd.read_csv(candidates, usecols=["article_id", "risk_categories"], dtype=str).fillna("")
-    want = set(categories)
-    keep = {r.article_id for r in c.itertuples() if want & set(r.risk_categories.split(";"))}
-    return [x for x in articles if x["id"] in keep]
 
 
 def _bool(v) -> bool:
@@ -121,10 +111,7 @@ def main() -> None:
     p.add_argument("--timeout", type=float, default=300)
     p.add_argument("--retries", type=int, default=3)
     p.add_argument("--extra-body", type=json.loads, default={}, help="JSON merged into each request body")
-    p.add_argument("--inputs", type=Path, default=PROC / "gpr_inputs.jsonl")
-    p.add_argument("--candidates", type=Path, default=PROC / "gpr_candidates.csv")
-    p.add_argument("--categories", default="sanctions_trade,financial",
-                   help="comma-separated stage-1 risk categories; articles with any of them are scored")
+    p.add_argument("--inputs", type=Path, default=PROC / "sanction_risk_inputs.jsonl")
     p.add_argument("--out", type=Path, default=PROC / "sanction_risk_scores.jsonl")
     p.add_argument("--csv-out", type=Path, default=PROC / "sanction_risk_scores.csv")
     p.add_argument("--summary-only", action="store_true")
@@ -137,15 +124,15 @@ def main() -> None:
         return
 
     if not a.inputs.exists():
-        raise SystemExit(f"{a.inputs} not found: run scripts/gpr_candidates.py first.")
-    articles = select_articles(read_jsonl(a.inputs), a.candidates, [c.strip() for c in a.categories.split(",") if c.strip()])
+        raise SystemExit(f"{a.inputs} not found: run scripts/sanction_risk_candidates.py first.")
+    articles = read_jsonl(a.inputs)
     existing = read_jsonl(a.out)
     check_prompt_version(existing, a.out, PROMPT_VERSION)
     done = {r["id"] for r in existing if r.get("relevant") is not None}
     todo = [x for x in articles if x["id"] not in done]
     if a.limit:
         todo = todo[: a.limit]
-    print(f"{len(articles)} articles in categories {a.categories}, {len(done)} already scored, {len(todo)} to do "
+    print(f"{len(articles)} candidate articles, {len(done)} already scored, {len(todo)} to do "
           f"(model {a.model} at {a.base_url}, {a.concurrency} concurrent)")
 
     if todo:
