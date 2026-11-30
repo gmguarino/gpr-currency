@@ -1,6 +1,6 @@
 """Build the self-contained R^US dashboard (perceived risk of US/allied sanctions on China).
 
-Embeds sanction_risk_monthly.csv (and the weekly CSV if present) from sanction_risk_aggregates.py into
+Embeds sanction_risk_monthly.csv (and the weekly and daily CSVs if present) from sanction_risk_aggregates.py into
 scripts/sanction_risk_dashboard_template.html (hand-written SVG, no external libraries) and writes
 docs/sanction_risk_dashboard.html. The page recomputes F, I, P, R from the additive sums, so kappa and the
 third-country weight lambda can be changed in the browser without rescoring.
@@ -65,13 +65,15 @@ def load(path: Path, key: str) -> dict:
     missing = [c for c in [key, *COLS] if c not in df]
     if missing:
         raise SystemExit(f"{path} lacks {missing}: rerun scripts/sanction_risk_aggregates.py.")
-    return df[[key, *COLS]].to_dict(orient="list")
+    out = df[[key, *COLS]].round(6).to_dict(orient="list")  # rounding keeps the daily series small
+    return out
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--monthly", type=Path, default=PROC / "sanction_risk_monthly.csv")
     p.add_argument("--weekly", type=Path, default=PROC / "sanction_risk_weekly.csv", help="enables the Monthly/Weekly toggle; skipped if missing")
+    p.add_argument("--daily", type=Path, default=PROC / "sanction_risk_daily.csv", help="enables the Daily view; skipped if missing")
     p.add_argument("--scores", type=Path, default=PROC / "sanction_risk_scores.csv", help="only to report how many articles were scored")
     p.add_argument("--events", type=Path, default=Path("docs/US–China relations key dates (2017–2025).md"),
                    help="key dates (markdown tables, one section per month); skipped if missing")
@@ -82,17 +84,18 @@ def main() -> None:
         raise SystemExit(f"{a.monthly} not found: run scripts/sanction_risk_aggregates.py first.")
     monthly = load(a.monthly, "month")
     weekly = load(a.weekly, "week_start") if a.weekly.exists() else None
+    daily = load(a.daily, "date") if a.daily.exists() else None
     scored = len(pd.read_csv(a.scores, usecols=["article_id"])) if a.scores.exists() else 0
     events = parse_events(a.events) if a.events.exists() else []
     if not events:
         print(f"No key dates read from {a.events}: the dashboard shows none")
     html = (TEMPLATE.read_text(encoding="utf-8")
-            .replace("__DATA__", json.dumps(monthly)).replace("__WEEKLY__", json.dumps(weekly))
+            .replace("__DATA__", json.dumps(monthly)).replace("__WEEKLY__", json.dumps(weekly)).replace("__DAILY__", json.dumps(daily))
             .replace("__EVENTS__", json.dumps(events, ensure_ascii=False))
             .replace("__META__", json.dumps({"scored": scored, "lambda": a.lambda_third})))
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(html, encoding="utf-8")
-    print(f"Wrote {a.out} ({len(monthly['month'])} months{', weekly view enabled' if weekly else ''}; {scored} scored articles; {len(events)} key dates)")
+    print(f"Wrote {a.out} ({len(monthly['month'])} months{', weekly view enabled' if weekly else ''}{', daily view enabled' if daily else ''}; {scored} scored articles; {len(events)} key dates)")
 
 
 if __name__ == "__main__":

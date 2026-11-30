@@ -142,7 +142,7 @@
 
   <section class="card">
     <details>
-      <summary>Table view of the selected range</summary>
+      <summary id="tbl-sum">Table view of the selected range</summary>
       <div class="tablewrap"><table id="tbl"></table></div>
     </details>
   </section>
@@ -151,32 +151,39 @@
     Source: People's Daily (人民日报) via Papersnake/people_daily_news; Chinese-language keyword matching
     (aliases and English translations in <code>docs/entity_aliases.csv</code>). An article counts once per entity
     however many times it is mentioned; entity groups overlap (e.g. "美国总统奥巴马" counts for the USA,
-    President and Obama). Weekly periods start on Monday (the first and last weeks of the data are partial). Keyword counts measure attention, not tone; the GPR and sanction-risk views (when present) combine a risk-keyword filter with language-model grades (0-4) of each article's excerpt, in the manner of the AI-GPR index of Iacoviello and Tong.
+    President and Obama). Weekly periods start on Monday (the first and last weeks of the data are partial). The daily view uses a 7-day average, tests the average rather than single days for the shading, and its table lists only the latest 400 days. Keyword counts measure attention, not tone; the GPR and sanction-risk views (when present) combine a risk-keyword filter with language-model grades (0-4) of each article's excerpt, in the manner of the AI-GPR index of Iacoviello and Tong.
   </p>
 </main>
 
 <script>
-const DATA = { month: __DATA__, week: __WEEKLY__ };  // week is null when no weekly CSV was built
+const DATA = { month: __DATA__, week: __WEEKLY__, day: __DAILY__ };  // week / day are null when no such CSV was built
 const Z_MIN = 1.5;  // shade periods at least this many standard deviations from the trailing mean (full shade at 3)
 let D, N, W, ZW, UNIT, PER_YEAR;  // current granularity: data, period count, moving-average window, 'month'|'week'
 function setGran(g) {
-  UNIT = g; D = DATA[g]; D.p = g === 'month' ? D.month : D.week_start; N = D.p.length;
-  W = g === 'month' ? 3 : 4;  // moving-average window, in periods
-  PER_YEAR = g === 'month' ? 12 : 52;
+  UNIT = g; D = DATA[g]; D.p = D[KEY[g]]; N = D.p.length;
+  W = { month: 3, week: 4, day: 7 }[g];  // moving-average window, in periods
+  PER_YEAR = { month: 12, week: 52, day: 365 }[g];
   ZW = PER_YEAR;  // baseline window for the deviation shading: the previous year
 }
+const NAMES = { month: ['Monthly', 'Month', 'monthly'], week: ['Weekly', 'Week of', 'weekly'], day: ['Daily', 'Day', 'daily'] };
+const KEY = { month: 'month', week: 'week_start', day: 'date' };
+const TABLE_MAX = 400;  // the table lists at most this many of the latest periods (a daily table over 16 years is too long)
+// shading baseline: daily values are too jumpy for a deviation test, so the moving average is tested instead
+const shadeBase = (M, all) => UNIT === 'day' ? all.map((_, i) => i >= W - 1 ? M.roll(i) : null) : all;
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const fmtPeriod = p => p.length === 7 ? MON[+p.slice(5) - 1] + ' ' + p.slice(0, 4)
   : +p.slice(8) + ' ' + MON[+p.slice(5, 7) - 1] + ' ' + p.slice(0, 4);  // 'YYYY-MM' or a week's Monday 'YYYY-MM-DD'
 // the period (month 'YYYY-MM' or week-start Monday) that contains a date
 function periodOf(date) {
   if (UNIT === 'month') return date.slice(0, 7);
+  if (UNIT === 'day') return date;
   const d = new Date(date + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
   return d.toISOString().slice(0, 10);
 }
 // year a period belongs to (a week belongs to the year of its Thursday, as in ISO weeks)
 function labelYear(p) {
   if (p.length === 7) return +p.slice(0, 4);
+  if (UNIT === 'day') return +p.slice(0, 4);
   const d = new Date(p + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 3); return d.getUTCFullYear();
 }
 const nf = new Intl.NumberFormat('en');
@@ -441,7 +448,7 @@ function renderAll() {
 
   // header + KPIs
   document.getElementById('sub').textContent =
-    `${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} · ${nf.format(sum(D.articles_total, a, N))} articles · ${UNIT === 'month' ? 'monthly' : 'weekly'} view`;
+    `${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} · ${nf.format(sum(D.articles_total, a, N))} articles · ${NAMES[UNIT][2]} view`;
   const totalArt = sum(D.articles_total, a, N), anyArt = sum(D.articles_any_usa, a, N);
   let pk = a, pkv = -1;
   for (let i = a; i < N; i++) { const v = D.articles_any_usa[i] / D.articles_total[i]; if (v > pkv) { pkv = v; pk = i; } }
@@ -464,7 +471,7 @@ function renderAll() {
     ` The background is shaded where a ${UNIT}'s value deviates by ${Z_MIN} or more standard deviations from the mean of the previous ${ZW} ${UNIT}s; the shade deepens up to 3 σ.`;
   document.getElementById('ent-desc').textContent = `Articles per ${UNIT} mentioning each entity. Each chart has its own vertical scale.`;
   const lg = document.getElementById('main-legend'); lg.replaceChildren();
-  [[UNIT === 'month' ? 'Monthly' : 'Weekly', 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]].forEach(([name, c, dashed]) => {
+  [[NAMES[UNIT][0], 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]].forEach(([name, c, dashed]) => {
     const s = h('span'); const i = h('i');
     if (dashed) { i.style.background = 'none'; i.style.borderTop = `2px dashed ${c}`; i.style.height = '0'; } else i.style.background = c;
     s.append(i, name); lg.appendChild(s);
@@ -473,7 +480,7 @@ function renderAll() {
   sh.append(si, `Shaded: ≥ ${Z_MIN} σ from the mean of the previous ${ZW} ${UNIT}s (darker = larger deviation)`); lg.appendChild(sh);
 
   // table
-  const cols = [[UNIT === 'month' ? 'Month' : 'Week of', i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
+  const cols = [[NAMES[UNIT][1], i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
     ['Mention USA', i => nf.format(D.articles_any_usa[i])], ['Share', i => (D.articles_any_usa[i] / D.articles_total[i] * 100).toFixed(1) + '%'],
     ...('mentions_usa' in D ? [['Alias mentions', i => nf.format(D.mentions_usa[i])]] : []),
     ...(hasGpr() ? [['Scored', i => nf.format(D.gpr_candidates[i])], ['GPR (all)', i => (D.gpr_sum[i] / D.articles_total[i] * 100).toFixed(1)],
@@ -482,10 +489,11 @@ function renderAll() {
       ['Sanction (USA)', i => (D.sanction_sum[i] / Math.max(1, D.articles_any_usa[i]) * 100).toFixed(1)],
       ['% sanctions imposed', i => (D.sanction_high[i] / D.articles_total[i] * 100).toFixed(2) + '%']] : []),
     ...ENTITIES.map(e => [e.label, i => nf.format(D['articles_' + e.key][i])])];
+  document.getElementById('tbl-sum').textContent = 'Table view of the selected range' + (N - a > TABLE_MAX ? ` (latest ${TABLE_MAX} ${UNIT}s)` : '');
   const tbl = document.getElementById('tbl'); tbl.replaceChildren();
   const thead = h('thead'), hr = h('tr'); cols.forEach(c => hr.appendChild(h('th', {}, c[0]))); thead.appendChild(hr);
   const tb = h('tbody');
-  for (let i = N - 1; i >= a; i--) { const tr = h('tr'); cols.forEach(c => tr.appendChild(h('td', {}, c[1](i)))); tb.appendChild(tr); }
+  for (let i = N - 1; i >= Math.max(a, N - TABLE_MAX); i--) { const tr = h('tr'); cols.forEach(c => tr.appendChild(h('td', {}, c[1](i)))); tb.appendChild(tr); }
   tbl.append(thead, tb);
 
   drawCharts();
@@ -505,14 +513,14 @@ function drawCharts() {
   const monthly = [], avg = [];
   for (let i = a; i < N; i++) { monthly.push(M.val(i)); avg.push(i >= W - 1 ? M.roll(i) : null); }
   const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
-  const shade = zScores(all, ZW).slice(a);
+  const shade = zScores(shadeBase(M, all), ZW).slice(a);
   const termLines = TERMS.map(t => ({ month: periodOf(t.date), label: t.label }));
   lineChart(document.getElementById('main-chart'), {
     months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, domain: M.domain, domainTicks: M.domainTicks, events: termLines, peakSeries: 0, peakLabel: true,
     shade,
     aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
     series: [
-      { name: UNIT === 'month' ? 'Monthly' : 'Weekly', color: 'var(--s1)', vals: monthly },
+      { name: NAMES[UNIT][0], color: 'var(--s1)', vals: monthly },
       { name: `${W}-${UNIT} average`, color: 'var(--ink)', dash: '7 5', vals: avg, endDot: true, endLabel: true },
     ],
   });
@@ -547,13 +555,18 @@ function buildControls() {
     r.appendChild(b);
   });
   const gr = document.getElementById('gran');
-  if (!DATA.week) gr.closest('.filters-g').style.display = 'none';
-  [['month', 'Monthly'], ['week', 'Weekly']].forEach(([g, label]) => {
+  const GRANS = ['month', 'week', 'day'].filter(g => DATA[g]);
+  if (GRANS.length < 2) gr.closest('.filters-g').style.display = 'none';
+  GRANS.forEach(g => {
+    const label = NAMES[g][0];
     const b = h('button', { type: 'button' }, label);
     b.setAttribute('aria-pressed', g === state.gran);
     b.onclick = () => {
       state.gran = g; setGran(g);
-      [...gr.children].forEach((c, i) => c.setAttribute('aria-pressed', ['month', 'week'][i] === g));
+      if (g === 'day' && ['all', '10'].includes(state.range)) {  // 16 years of daily bars is unreadable: start from 3 years
+        state.range = '3'; [...document.getElementById('range').children].forEach((c, i) => c.setAttribute('aria-pressed', RANGES[i].id === '3'));
+      }
+      [...gr.children].forEach((c, i) => c.setAttribute('aria-pressed', GRANS[i] === g));
       if (!metricKeys().includes(state.metric)) state.metric = 'share';  // e.g. raw alias mentions are monthly-only
       buildMetricButtons(); renderAll();
     };

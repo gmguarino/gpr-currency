@@ -49,6 +49,14 @@ def main() -> None:
         "--weekly", type=Path, default=Path("data/processed/usa_mentions_weekly.csv"),
         help="weekly CSV from weekly_aggregates.py; enables the Monthly/Weekly toggle; skipped if missing",
     )
+    parser.add_argument(
+        "--gpr-daily", type=Path, default=Path("data/processed/gpr_daily.csv"),
+        help="daily GPR sums from gpr_aggregates.py; skipped if missing",
+    )
+    parser.add_argument(
+        "--daily", type=Path, default=Path("data/processed/usa_mentions_daily.csv"),
+        help="daily CSV from weekly_aggregates.py; enables the Daily view; skipped if missing",
+    )
     args = parser.parse_args()
 
     df = pd.read_csv(args.csv).sort_values("month")
@@ -58,11 +66,18 @@ def main() -> None:
         wk = add_gpr(pd.read_csv(args.weekly).sort_values("week_start"), args.gpr_weekly, "week_start")
         weekly = json.dumps(wk.to_dict(orient="list"), ensure_ascii=False)
         print(f"Added {len(wk)} weeks (Monthly/Weekly toggle enabled)")
+    daily = "null"
+    if args.daily.exists():
+        dy = pd.read_csv(args.daily).sort_values("date")
+        dy = add_gpr(dy[dy["articles_total"] > 0], args.gpr_daily, "date")  # a day without an article has no shares
+        daily = json.dumps(dy.round(4).to_dict(orient="list"), ensure_ascii=False)
+        print(f"Added {len(dy)} days (Daily view enabled)")
     data = json.dumps(df.to_dict(orient="list"), ensure_ascii=False)
     html = (
         TEMPLATE.read_text(encoding="utf-8")
         .replace("__DATA__", data)
         .replace("__WEEKLY__", weekly)
+        .replace("__DAILY__", daily)
     )
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
