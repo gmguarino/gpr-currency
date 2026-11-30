@@ -120,6 +120,11 @@
     <div class="seg" id="lambda" role="group" aria-label="lambda"></div>
   </div>
 
+  <div class="filters" role="group" aria-label="Key dates">
+    <span class="lbl">Key dates (US&ndash;China events)</span>
+    <div class="seg" id="evtype" role="group" aria-label="Key dates type"></div>
+  </div>
+
   <section class="kpis" id="kpis" aria-label="Summary for the selected range"></section>
 
   <section class="card" aria-labelledby="h-main">
@@ -144,6 +149,16 @@
     <div class="grid" id="facets"></div>
   </section>
 
+  <section class="card" aria-labelledby="h-ev">
+    <div class="card-head">
+      <div>
+        <h2 id="h-ev">Key dates in the selected range</h2>
+        <p id="ev-desc"></p>
+      </div>
+    </div>
+    <div class="tablewrap"><table id="evtbl"></table></div>
+  </section>
+
   <section class="card">
     <details>
       <summary>Table view of the selected range</summary>
@@ -157,6 +172,7 @@
 <script>
 const DATA = { month: __DATA__, week: __WEEKLY__ };  // week is null when no weekly CSV was built
 const META = __META__;
+const EVENTS = __EVENTS__;  // [{date, event, types, unverified}] from docs/US-China relations key dates
 const Z_MIN = 1.5;  // shade periods at least this many standard deviations from the trailing mean (full shade at 3)
 let D, N, W, ZW, UNIT, PER_YEAR;
 function setGran(g) {
@@ -173,7 +189,17 @@ function labelYear(p) {
 const nf = new Intl.NumberFormat('en');
 const sum = (a, i, j) => { let s = 0; for (let k = i; k < j; k++) s += a[k]; return s; };
 
-const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda };
+const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all' };
+const EV_TYPES = ['Trade', 'Tech', 'Fin/Sanctions', 'Diplomatic'];
+// the period (month 'YYYY-MM' or week-start Monday) that contains a date
+function periodOf(date) {
+  if (UNIT === 'month') return date.slice(0, 7);
+  const d = new Date(date + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+  return d.toISOString().slice(0, 10);
+}
+const shownEvents = () => state.ev === 'off' ? [] : EVENTS.filter(e => state.ev === 'all' || e.types.includes(state.ev));
+const fmtDate = d => +d.slice(8) + ' ' + MON[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4);
+const evText = e => fmtDate(e.date) + ': ' + e.event + ' [' + e.types.join(' / ') + ']' + (e.unverified ? ' (unverified)' : '');
 const KAPPAS = [0.5, 1, 2, 5], LAMBDAS = [0, 0.5, 1];
 
 // R^US over the periods [i, j): ratios of window sums, so rolling averages are exact.
@@ -240,7 +266,7 @@ function niceTicks(max, n) {
 function lineChart(host, cfg) {
   host.replaceChildren();
   const W = host.clientWidth || 600, H = cfg.height;
-  const m = { l: cfg.ml || 44, r: cfg.mr || 12, t: 12, b: 26 };
+  const m = { l: cfg.ml || 44, r: cfg.mr || 12, t: cfg.events && cfg.events.length ? 18 : 12, b: 26 };
   const pw = W - m.l - m.r, ph = H - m.t - m.b;
   const n = cfg.months.length;
   let max = 0;
@@ -280,10 +306,13 @@ function lineChart(host, cfg) {
   (cfg.events || []).forEach(ev => {
     const i = cfg.months.indexOf(ev.month);
     if (i < 0) return;
-    el('line', { x1: X(i), x2: X(i), y1: m.t, y2: m.t + ph, stroke: 'var(--axis)', 'stroke-width': 1 }, svg);
-    const left = X(i) > W - m.r - 120;
-    el('text', { x: X(i) + (left ? -4 : 4), y: m.t + ph - 6, 'text-anchor': left ? 'end' : 'start',
-      'font-size': 11, fill: 'var(--muted)' }, svg, ev.label);
+    el('line', { x1: X(i), x2: X(i), y1: m.t, y2: m.t + ph, stroke: 'var(--muted)', 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: .8 }, svg);
+    el('path', { d: `M${X(i) - 4} ${m.t - 8}L${X(i) + 4} ${m.t - 8}L${X(i)} ${m.t - 1}Z`, fill: 'var(--ink)', opacity: .75 }, svg);  // marker at the top
+    if (ev.label) {
+      const left = X(i) > W - m.r - 120;
+      el('text', { x: X(i) + (left ? -4 : 4), y: m.t + ph - 6, 'text-anchor': left ? 'end' : 'start',
+        'font-size': 11, fill: 'var(--muted)' }, svg, ev.label);
+    }
   });
 
   cfg.series.forEach((s, si) => {
@@ -336,6 +365,12 @@ function lineChart(host, cfg) {
     if (z != null) {
       tip.appendChild(h('div', { className: 't evh' },
         `${z >= 0 ? '+' : '−'}${Math.abs(z).toFixed(1)} σ vs the previous ${ZW} ${UNIT}s`));
+    }
+    const evs = cfg.eventsAt ? cfg.eventsAt(i) : [];
+    if (evs.length) {
+      const box = h('div', { className: 't evh' }, 'Key dates in this ' + UNIT);
+      evs.forEach(t => box.appendChild(h('div', { style: 'color:var(--ink);margin-top:3px' }, t)));
+      tip.appendChild(box);
     }
     tip.style.display = 'block';
     tip.style.left = '0px';
@@ -412,6 +447,26 @@ function renderAll() {
   const tb = h('tbody');
   for (let i = N - 1; i >= a; i--) { const tr = h('tr'); cols.forEach(c => tr.appendChild(h('td', {}, c[1](i)))); tb.appendChild(tr); }
   tbl.append(thead, tb);
+
+  // key dates: the value of the selected metric in the period of each event, and its change from the previous period
+  const inRange = shownEvents().filter(e => { const j = D.p.indexOf(periodOf(e.date)); return j >= a; });
+  document.getElementById('ev-desc').textContent = EVENTS.length
+    ? `${inRange.length} of ${EVENTS.length} key dates fall in the selected range` + (state.ev === 'all' ? '' : ` (${state.ev === 'off' ? 'hidden' : state.ev})`) +
+      `. For each: ${M.name} in the ${UNIT} that contains it and its change from the previous ${UNIT}. Dates are US dates; where announcement and effective dates differ, both are in the text.`
+    : 'No key-dates file was found when this page was built.';
+  const et = document.getElementById('evtbl'); et.replaceChildren();
+  const eh = h('thead'), er = h('tr');
+  ['Date', 'Event', 'Type', M.name, 'Change'].forEach((c, k) => er.appendChild(h('th', k === 1 || k === 2 ? { style: 'text-align:left' } : {}, c))); eh.appendChild(er);
+  const eb = h('tbody');
+  inRange.forEach(e => {
+    const j = D.p.indexOf(periodOf(e.date)), v = M.val(j), pv = j > 0 ? M.val(j - 1) : null;
+    const tr = h('tr');
+    const ev = h('td', { style: 'white-space:normal;text-align:left;min-width:260px' }, e.event + (e.unverified ? ' (unverified)' : ''));
+    [h('td', {}, fmtDate(e.date)), ev, h('td', { style: 'text-align:left' }, e.types.join(' / ')),
+     h('td', {}, v == null ? '–' : M.fmt(v)), h('td', {}, v == null || pv == null ? '–' : (v - pv >= 0 ? '+' : '−') + Math.abs(v - pv).toFixed(2))].forEach(c => tr.appendChild(c));
+    eb.appendChild(tr);
+  });
+  et.append(eh, eb);
   drawCharts();
 }
 function drawCharts() {
@@ -421,6 +476,8 @@ function drawCharts() {
   const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
   lineChart(document.getElementById('main-chart'), {
     months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(all, ZW).slice(a),
+    events: shownEvents().map(e => ({ month: periodOf(e.date) })),
+    eventsAt: i => shownEvents().filter(e => periodOf(e.date) === months[i]).map(evText),
     aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
     series: [
       { name: UNIT === 'month' ? 'Monthly' : 'Weekly', color: 'var(--s1)', vals },
@@ -461,10 +518,11 @@ function buildControls() {
   if (!DATA.week) document.getElementById('gran').closest('.filters-g').style.display = 'none';
   segment(document.getElementById('gran'), [['month', 'Monthly'], ['week', 'Weekly']], state.gran, k => { state.gran = k; setGran(k); renderAll(); });
   segment(document.getElementById('metric'), Object.keys(METRICS).map(k => [k, METRICS[k].name]), state.metric, k => { state.metric = k; renderAll(); });
+  segment(document.getElementById('evtype'), [['all', 'All'], ...EV_TYPES.map(t => [t, t]), ['off', 'Hidden']], state.ev, k => { state.ev = k; renderAll(); });
   segment(document.getElementById('kappa'), KAPPAS.map(k => [k, String(k)]), state.kappa, k => { state.kappa = k; renderAll(); });
   segment(document.getElementById('lambda'), LAMBDAS.map(k => [k, String(k)]), state.lambda, k => { state.lambda = k; renderAll(); });
   document.getElementById('note').innerHTML =
-    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Weekly periods start on Monday.`;
+    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in eight windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday.`;
 }
 setGran('month');
 buildControls();
