@@ -578,13 +578,7 @@ function buildControls() {
   segment(document.getElementById('range'), RANGES.map(x => [x.id, x.label]), state.range, k => { state.range = k; renderAll(); });
   const GRANS = ['month', 'week', 'day'].filter(g => DATA[g]);
   if (GRANS.length < 2) document.getElementById('gran').closest('.filters-g').style.display = 'none';
-  segment(document.getElementById('gran'), GRANS.map(g => [g, NAMES[g][0]]), state.gran, k => {
-    state.gran = k; setGran(k);
-    if (k === 'day' && ['all', '10'].includes(state.range)) {  // 16 years of daily bars is unreadable: start from 3 years
-      state.range = '3'; segment(document.getElementById('range'), RANGES.map(x => [x.id, x.label]), state.range, r => { state.range = r; renderAll(); });
-    }
-    renderAll();
-  });
+  segment(document.getElementById('gran'), GRANS.map(g => [g, NAMES[g][0]]), state.gran, k => { state.gran = k; setGran(k); renderAll(); });
   segment(document.getElementById('metric'), Object.keys(METRICS).map(k => [k, METRICS[k].name]), state.metric, k => { state.metric = k; renderAll(); });
   segment(document.getElementById('evtype'), [['all', 'All'], ...EV_TYPES.map(t => [t, t]), ['off', 'Hidden']], state.ev, k => { state.ev = k; renderAll(); });
   segment(document.getElementById('kappa'), KAPPAS.map(k => [k, String(k)]), state.kappa, k => { state.kappa = k; renderAll(); });

@@ -615,9 +615,6 @@ function buildControls() {
     b.setAttribute('aria-pressed', g === state.gran);
     b.onclick = () => {
       state.gran = g; setGran(g);
-      if (g === 'day' && ['all', '10'].includes(state.range)) {  // 16 years of daily bars is unreadable: start from 3 years
-        state.range = '3'; [...document.getElementById('range').children].forEach((c, i) => c.setAttribute('aria-pressed', RANGES[i].id === '3'));
-      }
       [...gr.children].forEach((c, i) => c.setAttribute('aria-pressed', GRANS[i] === g));
       if (!metricKeys().includes(state.metric)) state.metric = 'share';  // e.g. raw alias mentions are monthly-only
       buildMetricButtons(); renderAll();
