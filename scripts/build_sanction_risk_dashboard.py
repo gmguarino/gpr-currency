@@ -26,12 +26,13 @@ COLS = ["articles_total", "n_relevant", *(f"n_threat{k}" for k in range(4)), *SU
 
 MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
 TYPES = ["Trade", "Tech", "Fin/Sanctions", "Diplomatic"]
-HEADING = re.compile(r"^##\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s*$")
+MONTH_NAME = "(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+HEADING = re.compile(rf"^##\s+{MONTH_NAME}(?:\s*[–-]\s*{MONTH_NAME})?\s+(\d{{4}})\s*$")  # "April 2018" or "July–September 2018"
 DATE = re.compile(r"(\d{1,2})(?:\s*[–-]\s*\d{1,2})?\s+([A-Z][a-z]{2})")
 
 
 def parse_events(path: Path) -> list[dict]:
-    """Read the key-dates markdown: one '## Month YYYY' section per window, each with a | Date | Event | Type | table.
+    """Read the key-dates markdown: one '## Month YYYY' (or '## Month–Month YYYY') section per window, each with a | Date | Event | Type | table.
 
     A date such as '5 Aug (Sun)', '9–10 Dec' or 'About 21 Jun' is dated to its first day; the year comes from the heading.
     Rows marked *(unverified)* are flagged. Returns [{date, event, types, unverified}] sorted by date.

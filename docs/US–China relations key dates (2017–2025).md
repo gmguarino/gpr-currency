@@ -2,7 +2,19 @@
 
 Nov 30, 2026 · @Giuseppe
 
-Day-level dates of US–China events in eight windows, for event-dating in the GPR and Currency paper. Dates are US dates unless noted; where announcement and effective dates differ, both are given. Type tags: **Trade** (tariffs), **Tech** (export controls, entity lists), **Fin/Sanctions** (investment bans, sanctions, currency), **Diplomatic**. Rows marked *(unverified)* are from memory and were not checked against a source.
+Day-level dates of US–China events in eleven windows (2016 is a calm baseline, 2017–2025 the events), for event-dating in the GPR and Currency paper. Dates are US dates unless noted; where announcement and effective dates differ, both are given. Type tags: **Trade** (tariffs), **Tech** (export controls, entity lists), **Fin/Sanctions** (investment bans, sanctions, currency), **Diplomatic**. Rows marked *(unverified)* are from memory and were not checked against a source.
+
+## March–June 2016
+
+A calm period under Obama, useful as a baseline: R^US stays close to zero (monthly values of 0.1 to 0.4, against 1.6 to 2.8 in 2018), and several months have no relevant article at all. South China Sea tensions in May and June are not dated here.
+
+| Date | Event | Type |
+| --- | --- | --- |
+| 8 Mar | BIS adds ZTE and three other entities to the Entity List (licence requirement, presumption of denial); a temporary general licence eases it from 24 Mar, so this is not the full cut-off of April 2018 | Tech |
+| 31 Mar (Thu) | Obama and Xi meet in Washington at the Nuclear Security Summit; both commit to the denuclearisation of the Korean peninsula | Diplomatic |
+| 29 Apr (Fri) | Treasury's currency report creates a "Monitoring List" with China, Japan, Korea, Taiwan and Germany; none gets enhanced analysis | Fin/Sanctions |
+| 17 May (Tue) | Commerce's final determination sets duties of about 522% on Chinese cold-rolled steel (265.8% anti-dumping plus 256.4% countervailing) | Trade |
+| 6–7 Jun | Eighth US–China Strategic and Economic Dialogue in Beijing (some sources say 5–7 Jun); the outcomes include expanding RMB trading and clearing capacity in the US; reports of broader yuan-market access for US investors were not confirmed | Diplomatic |
 
 ## August 2017
 
@@ -14,6 +26,32 @@ The Section 301 investigation opened on 18 Aug 2017. It is the legal root of the
 | 8 Aug | Trump's "fire and fury" remark on North Korea *(unverified)* | Diplomatic |
 | 14 Aug (Mon) | Presidential memorandum directs USTR to consider a Section 301 investigation of China's IP and technology-transfer practices | Trade |
 | 18 Aug (Fri) | USTR Lighthizer formally opens the Section 301 investigation; China expresses "strong disapproval" | Trade |
+
+## April 2018
+
+The first big escalation: three steps in four days (3–5 Apr), then the ZTE denial order ten days later. April 2018 is about threats, not tariffs: the China-specific Section 301 tariffs only took effect on 6 July (the Section 232 steel and aluminium tariffs of 23 March already applied to China as to other countries; from memory). People's Daily is dated a day after the US events, so its R^US peak on 5 Apr reflects the 3–4 Apr announcements; Trump's $100bn statement appears on 6–7 Apr.
+
+| Date | Event | Type |
+| --- | --- | --- |
+| 3 Apr (Tue) | USTR proposes Section 301 tariffs on about $50bn of Chinese goods | Trade |
+| 4 Apr (Wed) | China proposes tariffs on about $50bn of US goods | Trade |
+| 5 Apr (Thu) | After the US market closes, Trump instructs USTR to consider whether $100bn of additional Section 301 tariffs would be appropriate, citing China's "unfair retaliation" | Trade |
+| 16 Apr (Mon) | Commerce activates the denial order against ZTE, barring US exports to it *(unverified)* | Tech |
+
+## July–September 2018
+
+Tariffs began on 6 July and escalated in two more rounds. It is also a currency episode: the yuan slid from mid-June and the PBoC pushed back twice, on 3 and 24 August. The 20 Sep sanction on a Chinese military body is the closest event in this set to the freeze-risk channel, yet People's Daily barely covered it.
+
+| Date | Event | Type |
+| --- | --- | --- |
+| About 14 Jun | The yuan starts a sharp slide against the dollar (about 7% by August) *(unverified)* | Fin/Sanctions |
+| 6 Jul (Fri) | US tariffs on $34bn of Chinese goods take effect; China retaliates on $34bn *(unverified)* | Trade |
+| 3 Aug (Fri) | PBoC raises the reserve requirement on FX forward positions from 0 to 20% (effective 6 Aug), making bets against the yuan costlier | Fin/Sanctions |
+| 13 Aug (Mon) | Trump signs the defence bill with FIRRMA (tighter review of foreign investment by CFIUS) and ECRA (export-control law covering emerging technologies) | Tech / Fin/Sanctions |
+| 23 Aug (Thu) | US tariffs on a further $16bn take effect, with Chinese retaliation on $16bn *(unverified)* | Trade |
+| 24 Aug (Fri) | PBoC announces that fixing banks have restored the counter-cyclical factor in the yuan's daily reference rate (sources differ slightly on timing) | Fin/Sanctions |
+| 20 Sep (Thu) | State Department sanctions the Central Military Commission's Equipment Development Department and its director Li Shangfu under CAATSA §231 for buying Russian Su-35 jets and S-400 equipment; both go on the SDN list (asset blocking, no dealings with the US financial system) | Fin/Sanctions |
+| 24 Sep (Mon) | US tariffs of 10% on $200bn of Chinese goods take effect; China retaliates on $60bn *(unverified)* | Trade |
 
 ## May 2019
 
@@ -119,12 +157,24 @@ The de-escalation came after this window: the Geneva talks (10–12 May) cut tar
 
 ## Notes for the paper
 
-Most of these windows are trade or technology shocks, not asset-freeze shocks. The closest to the freeze-risk channel (π) are Aug 2019 (manipulator designation, yuan through 7), Dec 2021 (investment bans on SenseTime and DJI, HFCAA delisting rules) and Feb 2025 (America First Investment Policy). Tagging each date by type before using it as an event would separate the trade channel from the freeze channel.
+Most of these windows are trade or technology shocks, not asset-freeze shocks. The closest to the freeze-risk channel (π) are Sep 2018 (CAATSA sanctions on a Chinese military body, with asset blocking), Aug 2019 (manipulator designation, yuan through 7), Dec 2021 (investment bans on SenseTime and DJI, HFCAA delisting rules) and Feb 2025 (America First Investment Policy). Tagging each date by type before using it as an event would separate the trade channel from the freeze channel.
 
 ## Sources
 
 Dates were checked against search results from these sources; rows marked *(unverified)* were not checked.
 
+- [White House: statement on additional proposed Section 301 remedies (5 Apr 2018)](https://trumpwhitehouse.archives.gov/briefings-statements/statement-president-donald-j-trump-additional-proposed-section-301-remedies)
+- [Commerce: activation of the ZTE denial order (Apr 2018)](https://2017-2021.commerce.gov/news/press-releases/2018/04/secretary-ross-announces-activation-zte-denial-order-response-repeated.html)
+- [Caixin: PBoC FX forward reserve requirement (4 Aug 2018)](https://www.caixinglobal.com/2018-08-04/china-revives-currency-deposit-rule-to-halt-yuans-slide-101311808.html)
+- [Caixin: counter-cyclical factor restored (25 Aug 2018)](https://www.caixinglobal.com/2018-08-25/china-reintroduces-measure-to-help-defend-yuan-exchange-rate-101318828.html)
+- [Arnold & Porter: FIRRMA and ECRA (Aug 2018)](https://arnoldporter.com/en/perspectives/advisories/2018/08/new-law-expands-and-reforms-cfius-jurisdiction)
+- [OFAC: CAATSA §231 designations (20 Sep 2018)](https://ofac.treasury.gov/recent-actions/20180920_33)
+- [Akin Gump: sanctions on the Chinese entity and its director (Sep 2018)](https://www.akingump.com/en/insights/alerts/trump-administration-sanctions-chinese-entity-and-its-director)
+- [Goodwin: ZTE added to the Entity List (8 Mar 2016)](https://www.goodwinlaw.com/en/insights/publications/2016/03/03_08_16-us-commerce-department-imposes-sanctions-on-chinese-global-telecommunications-manufacturer)
+- [White House: Obama and Xi remarks (31 Mar 2016)](https://obamawhitehouse.archives.gov/the-press-office/2016/03/31/remarks-president-obama-and-president-xi-peoples-republic-china)
+- [Treasury: Foreign Exchange Policies of Major Trading Partners (29 Apr 2016)](https://home.treasury.gov/system/files/206/2016-4-29FXPolofMajorTradePartner_final.pdf)
+- [AIST: duties of more than 500% on Chinese cold-rolled steel (May 2016)](https://www.aist.org/commerce-department-slaps-chinese-cold-rolled-steel-with-duties-of-more-than-500-percent)
+- [The Diplomat: key takeaways of the 2016 Strategic and Economic Dialogue](https://thediplomat.com/2016/06/us-china-strategic-and-economic-dialogue-key-takeaways)
 - [USTR: initiation of the Section 301 investigation (18 Aug 2017)](https://ustr.gov/about-us/policy-offices/press-office/press-releases/2017/august/ustr-announces-initiation-section)
 - [Case Western: trade chronology 2016–2019](https://case.edu/law/sites/case.edu.law/files/2019-10/2019_1006-CWRU-Trade-chronology-since%202016.pdf)
 - [International Trade Insights: Huawei Entity List and List 3 increase (May 2019)](https://www.internationaltradeinsights.com/tag/china/page/22)
