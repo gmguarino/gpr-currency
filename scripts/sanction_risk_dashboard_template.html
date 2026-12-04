@@ -100,6 +100,9 @@
     .tile.hero { grid-column: 1 / -1; }
     .tile.hero .v { font-size: 48px; }
   }
+  .zoombar { display: flex; align-items: center; gap: 10px; min-height: 28px; margin: 2px 0 6px; font-size: 12.5px; color: var(--muted); }
+  .zoombar button { font: inherit; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
+  .zoombar button:hover { border-color: var(--muted); }
 </style>
 </head>
 <body>
@@ -136,6 +139,7 @@
       <div class="seg" id="metric" role="group" aria-label="Metric"></div>
     </div>
     <div class="legend" id="main-legend"></div>
+    <div class="zoombar" id="zoombar"></div>
     <div class="chart" id="main-chart"></div>
   </section>
 
@@ -244,6 +248,18 @@ const THREATS = [
   { k: 2, label: 'Threat 2: threatened', zh: '威胁, 提案, 法案, 调查', d: 'threat, proposal, bill or investigation against China' },
   { k: 3, label: 'Threat 3: imposed', zh: '宣布, 生效, 即将实施', d: 'new measures announced, in force or imminent' },
 ];
+// zoom: a window [a, b) of absolute period indices chosen by dragging on the main chart; it applies to the charts only
+// (tiles and tables follow the date range) and is dropped when the range or the aggregation changes
+function viewWin() {
+  const z = state.zoom;
+  return z && z.unit === UNIT && z.range === state.range ? [z.a, z.b] : [i0(), N];
+}
+function setZoom(lo, hi) {  // lo, hi: indices relative to the current window, inclusive
+  const [a] = viewWin();
+  state.zoom = { unit: UNIT, range: state.range, a: a + lo, b: a + hi + 1 };
+  drawCharts();
+}
+function resetZoom() { state.zoom = null; drawCharts(); }
 const i0 = () => { const y = RANGES.find(r => r.id === state.range).years; return y == null ? 0 : Math.max(0, N - Math.round(y * PER_YEAR)); };
 
 // ---------- helpers ----------
@@ -303,6 +319,15 @@ function lineChart(host, cfg) {
     el('text', { x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--muted)' }, svg, cfg.tickFmt(t));
   });
   const years = Math.ceil(n / PER_YEAR), step = Math.max(1, Math.ceil(years * 44 / pw));
+  if (n <= PER_YEAR * 1.5) {  // short window (zoomed in): label months, or evenly spaced dates when fewer than 3 months start
+    let idx = cfg.months.map((mo, i) => i > 0 && mo.slice(5, 7) === cfg.months[i - 1].slice(5, 7) && UNIT !== 'month' ? -1 : i).filter(i => i >= 0 && (i > 0 || UNIT === 'month'));
+    const byMonth = UNIT === 'month' || idx.length >= 3;
+    const label = i => { const mo = cfg.months[i]; return byMonth ? MON[+mo.slice(5, 7) - 1] + (mo.slice(5, 7) === '01' || i === idx[0] ? ' ' + mo.slice(0, 4) : '') : fmtPeriod(mo); };
+    const maxLabels = Math.max(2, Math.floor(pw / 80));
+    if (!byMonth) { const k = Math.min(maxLabels, 5, n); idx = Array.from({ length: k }, (_, q) => Math.round(q * (n - 1) / Math.max(1, k - 1))); }
+    const stride = Math.max(1, Math.ceil(idx.length / maxLabels));
+    idx.forEach((i, q) => { if (q % stride === 0) el('text', { x: X(i), y: H - 6, 'text-anchor': byMonth ? 'start' : 'middle', 'font-size': 11, fill: 'var(--muted)' }, svg, label(i)); });
+  } else
   cfg.months.forEach((mo, i) => {  // a year label where the year changes (or the range starts in January)
     const y = labelYear(mo);
     const starts = i > 0 ? y !== labelYear(cfg.months[i - 1]) : y === +mo.slice(0, 4) && mo.slice(5, 7) === '01';
@@ -392,7 +417,29 @@ function lineChart(host, cfg) {
     const x = (e.clientX - r.left) * (W / r.width);
     return Math.max(0, Math.min(n - 1, Math.round((x - m.l) / pw * (n - 1))));
   };
-  svg.addEventListener('pointermove', e => show(idxAt(e)));
+  // drag across the chart to zoom into that span (cfg.onZoom gets relative indices), double-click to reset
+  const sel = el('rect', { y: m.t, height: ph, fill: 'var(--s1)', opacity: .18, visibility: 'hidden' }, svg);
+  let drag = null;
+  if (cfg.onZoom) { svg.style.cursor = 'crosshair'; svg.style.touchAction = 'pan-y'; svg.style.userSelect = 'none'; }
+  svg.addEventListener('pointerdown', e => {
+    if (!cfg.onZoom || e.button) return;
+    drag = idxAt(e);
+    try { svg.setPointerCapture(e.pointerId); } catch (_) { /* the drag still works while the pointer stays over the chart */ }
+  });
+  svg.addEventListener('pointermove', e => {
+    const i = idxAt(e); show(i);
+    if (drag != null) {
+      const x0 = X(Math.min(drag, i)), x1 = X(Math.max(drag, i));
+      sel.setAttribute('x', x0); sel.setAttribute('width', Math.max(1, x1 - x0)); sel.setAttribute('visibility', 'visible');
+    }
+  });
+  svg.addEventListener('pointerup', e => {
+    if (drag == null) return;
+    const i = idxAt(e), lo = Math.min(drag, i), hi = Math.max(drag, i);
+    drag = null; sel.setAttribute('visibility', 'hidden');
+    if (hi - lo >= 4) cfg.onZoom(lo, hi);  // a click or a tiny drag is not a zoom
+  });
+  svg.addEventListener('dblclick', () => { if (cfg.onZoomReset) cfg.onZoomReset(); });
   svg.addEventListener('pointerleave', hide);
   svg.addEventListener('blur', hide);
   svg.addEventListener('keydown', e => {
@@ -479,12 +526,17 @@ function renderAll() {
   drawCharts();
 }
 function drawCharts() {
-  const a = i0(), months = D.p.slice(a), M = METRICS[state.metric];
+  const [a, b] = viewWin(), months = D.p.slice(a, b), M = METRICS[state.metric];
+  const zb = document.getElementById('zoombar'); zb.replaceChildren();
+  if (state.zoom && state.zoom.unit === UNIT && state.zoom.range === state.range) {
+    const btn = h('button', { type: 'button' }, 'Reset zoom'); btn.onclick = resetZoom;
+    zb.append(btn, `Zoomed to ${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} (${months.length} ${UNIT}s). Double-click the chart to reset.`);
+  } else zb.textContent = 'Drag across the chart to zoom into a period.';
   const vals = [], avg = [];
-  for (let i = a; i < N; i++) { vals.push(M.val(i)); avg.push(i >= W - 1 ? M.roll(i) : null); }
+  for (let i = a; i < b; i++) { vals.push(M.val(i)); avg.push(i >= W - 1 ? M.roll(i) : null); }
   const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
   lineChart(document.getElementById('main-chart'), {
-    months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(shadeBase(M, all), ZW).slice(a),
+    months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(shadeBase(M, all), ZW).slice(a, b), onZoom: setZoom, onZoomReset: resetZoom,
     events: shownEvents().map(e => ({ month: periodOf(e.date) })),
     eventsAt: i => shownEvents().filter(e => periodOf(e.date) === months[i]).map(evText),
     aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
@@ -503,7 +555,7 @@ function drawCharts() {
     });
   }
   THREATS.forEach(t => {
-    const v = D['n_threat' + t.k].slice(a);
+    const v = D['n_threat' + t.k].slice(a, b);
     let pi = 0; v.forEach((x, i) => { if (x > v[pi]) pi = i; });
     document.getElementById('pk-' + t.k).textContent =
       v[pi] > 0 ? `${t.d} · peak ${nf.format(v[pi])} in ${fmtPeriod(months[pi])} · ${nf.format(v.reduce((x, y) => x + y, 0))} total` : `${t.d} · none in range`;
@@ -526,19 +578,13 @@ function buildControls() {
   segment(document.getElementById('range'), RANGES.map(x => [x.id, x.label]), state.range, k => { state.range = k; renderAll(); });
   const GRANS = ['month', 'week', 'day'].filter(g => DATA[g]);
   if (GRANS.length < 2) document.getElementById('gran').closest('.filters-g').style.display = 'none';
-  segment(document.getElementById('gran'), GRANS.map(g => [g, NAMES[g][0]]), state.gran, k => {
-    state.gran = k; setGran(k);
-    if (k === 'day' && ['all', '10'].includes(state.range)) {  // 16 years of daily bars is unreadable: start from 3 years
-      state.range = '3'; segment(document.getElementById('range'), RANGES.map(x => [x.id, x.label]), state.range, r => { state.range = r; renderAll(); });
-    }
-    renderAll();
-  });
+  segment(document.getElementById('gran'), GRANS.map(g => [g, NAMES[g][0]]), state.gran, k => { state.gran = k; setGran(k); renderAll(); });
   segment(document.getElementById('metric'), Object.keys(METRICS).map(k => [k, METRICS[k].name]), state.metric, k => { state.metric = k; renderAll(); });
   segment(document.getElementById('evtype'), [['all', 'All'], ...EV_TYPES.map(t => [t, t]), ['off', 'Hidden']], state.ev, k => { state.ev = k; renderAll(); });
   segment(document.getElementById('kappa'), KAPPAS.map(k => [k, String(k)]), state.kappa, k => { state.kappa = k; renderAll(); });
   segment(document.getElementById('lambda'), LAMBDAS.map(k => [k, String(k)]), state.lambda, k => { state.lambda = k; renderAll(); });
   document.getElementById('note').innerHTML =
-    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in eight windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days.`;
+    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in selected windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days.`;
 }
 setGran('month');
 buildControls();
