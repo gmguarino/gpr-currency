@@ -138,6 +138,8 @@ Where each coefficient acts:
 - **c** appears only inside Fc, so it changes P and never I.
 - **w and s** appear only in v, so they change I and never P.
 
+(Why an exponential, what κ means and how it could be calibrated: [`sanction_risk_probability.md`](sanction_risk_probability.md).)
+
 The exponential keeps P between 0 and 1: more articles push it up, but it never exceeds 1. If no article in the period carries a threat (Σ τ = 0), P = 0, I is undefined and the dashboard shows R = 0. The dashboard and this document quote **R × 1000**.
 
 **Rolling averages** add up the sums Σ τ, Σ τ×c, Σ τ×v and D over the whole window and only then apply the formulas. They are not averages of the monthly R values.
