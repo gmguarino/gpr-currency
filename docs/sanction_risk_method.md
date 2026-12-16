@@ -4,7 +4,7 @@ A plain-language explanation. The technical definition, options and commands are
 
 ## The idea
 
-People's Daily is the Chinese government's newspaper. When China feels threatened by sanctions, the paper writes about it more, and writes about it more seriously. We count and grade those articles, then combine them into one number per month (or week). We never ask anyone how worried China is: we measure what the paper says.
+People's Daily is the Chinese government's newspaper. When China feels threatened by sanctions, the paper writes about it more, and writes about it more seriously. We count and grade those articles, then combine them into one number per month (or week, or day). We never ask anyone how worried China is: we measure what the paper says.
 
 The index is built only from the text. No parameter of any currency model enters it, so it can later be used to test such a model.
 
@@ -19,7 +19,7 @@ About 6,000 articles pass. This step only throws out clearly irrelevant articles
 
 ## Step 2: let a language model read each one
 
-For each surviving article, a language model (Qwen) fills in a short questionnaire:
+For each surviving article, a language model (Qwen) fills in a short questionnaire. Every answer is a choice from a fixed list.
 
 - **Relevant?** Is it about US or allied measures against China, Chinese entities or the China camp (Russia, Iran...), or a lesson drawn from sanctions on a third country? Chinese counter-sanctions do not count.
 - **Threat level, 0 to 3:**
@@ -28,56 +28,188 @@ For each surviving article, a language model (Qwen) fills in a short questionnai
   - 2: a threat, a bill, an investigation
   - 3: new measures announced, in force or imminent
 - **Type of measure:** asset freeze, blocking of banks, export controls or chip bans, investment bans, tariffs, or sanctions on individuals.
-- **Scope:** a single firm, a sector, or the whole economy.
+- **Scope:** how wide the measure is as it stands: a single firm, a sector, or the whole economy.
+- **Tone:** how the article words the risk to China: dismissive, neutral, warning or alarmed.
+- **Future reach:** how widely the measure could spread across China if it escalates: firms, a sector, or the whole economy.
+- **For third-country lessons only:**
+  - **Link to China:** does the article merely invite the comparison (implicit), or say that China could be exposed (explicit)?
+  - **Transferability:** could a similar measure hardly apply to China (none), could it apply (possible), or is it already being prepared or threatened (threatened)?
 
-The model only describes what the text says. It never rates how harmful a measure is, because we do not want its opinion about harm to leak into the result, and articles about China's own responses (de-dollarisation, self-reliance) do not raise the score unless they describe an actual US measure.
+The model only describes what the text says. It never rates how harmful a measure is, and it never produces a coefficient, because we do not want its opinion about harm to leak into the result. Articles about China's own responses (de-dollarisation, self-reliance) do not raise the score unless they describe an actual US measure.
 
 ## Step 3: turn the answers into numbers
 
-There are two ingredients, as for weather risk: how likely, and how bad.
+All coefficients come from fixed lookup tables that we chose ourselves. They live in the code (`scripts/sanction_risk_common.py`), not in the model's prompt, so they can be changed and the index recomputed without asking the model anything again. They are judgement calls and have not yet been calibrated.
 
-**How likely (P).** Each relevant article gets a threat score of 0, 1/3, 2/3 or 1 (the level divided by 3). Add them up for the month and divide by all articles published that month. This is the share of the paper's attention going to "China is being threatened"; call it F, for fear. We then squash it with
+There are two ingredients, as for weather risk: how likely (P), and how bad (I).
+
+### Notation
+
+| Symbol | Meaning | Comes from |
+|---|---|---|
+| a | one article that enters the index | |
+| t | the period: a month, week or day | |
+| D_t | number of **all** articles published in t | |
+| threat_a | threat level, 0 to 3 | model |
+| λ | global weight of third-country lessons (default 0.5) | our choice |
+| m_a | lesson multiplier | lesson table |
+| τ_a | weighted threat of the article | formula below |
+| c_a | tone factor | tone table |
+| w_a | weight of the measure type | type table |
+| s_a | scope multiplier | scope table |
+| v_a | severity of the article | w_a × s_a |
+| κ | probability scale (default 1) | our choice |
+
+"Enters the index" means relevant, and either aimed at China or the China camp, or a third-country lesson.
+
+### Each article: three numbers
+
+**1. Weighted threat τ.**
 
 ```
-P = 1 - exp(-κ F)
+direct article:        τ_a = threat_a / 3
+third-country lesson:  τ_a = (threat_a / 3) × λ × m_a
 ```
 
-which keeps P between 0 and 1, like a probability: more articles push it up, but it can never exceed 100%.
+m_a depends on how the article ties the sanction to China and on how transferable the measure is:
 
-**How bad (I).** Each type of measure has a weight that we chose ourselves:
+| m: link to China \ transferability | none | possible | threatened |
+|---|---|---|---|
+| implicit | 0.2 | 0.4 | 0.7 |
+| explicit | 0.4 | 0.7 | 1.0 |
 
-| Measure | Weight |
+**2. Tone factor c.**
+
+| c: tone \ future reach | firm | sector | economy |
+|---|---|---|---|
+| dismissive | 0.5 | 0.6 | 0.7 |
+| neutral | 0.8 | 1.0 | 1.2 |
+| warning | 1.0 | 1.25 | 1.5 |
+| alarmed | 1.2 | 1.6 | 2.0 |
+
+**3. Severity v.**
+
+```
+v_a = w_a × s_a
+```
+
+where w_a is the **largest** weight among the article's measure types (0 if it names none) and s_a is the scope multiplier.
+
+| Measure type | w |
 |---|---|
 | Freezing a country's reserves, SWIFT cut-off | 1.0 |
 | Blocking big banks (incl. secondary sanctions) | 0.8 |
 | Export controls, Entity List, chip bans | 0.5 |
 | Investment bans, delistings | 0.4 |
 | Tariffs | 0.3 |
-| Sanctions on individuals or small firms (and "other") | 0.1 |
+| Sanctions on individuals or small firms, and "other" | 0.1 |
 
-The weight is multiplied by 0.5 for a single firm, 0.8 for a sector, or 1.0 for the whole economy. If an article lists several types, the largest weight is used. I is the average of these severities over the month's articles, counting the more threatening articles more heavily.
+| Scope | s |
+|---|---|
+| a single firm | 0.5 |
+| a sector | 0.8 |
+| the whole economy | 1.0 |
 
-The weights are our judgement, but they live in the code (`scripts/sanction_risk_common.py`), not in the model's prompt, so they can be changed and the index recomputed without asking the model anything again.
+### Each period: add up, then combine
 
-## Step 4: multiply
+All sums run over the articles a of period t that enter the index.
 
 ```
-R = P × I
+F_t   = Σ τ_a / D_t                 threat share, not weighted by tone (shown for reference)
+Fc_t  = Σ (τ_a × c_a) / D_t         threat share, weighted by tone
+P_t   = 1 - exp(-κ × Fc_t)          probability
+I_t   = Σ (τ_a × v_a) / Σ τ_a       severity
+R_t   = P_t × I_t                   the index
 ```
 
-This is "expected loss = chance × damage". A month with many threats about minor measures and a month with few threats about a reserve freeze can end up with similar scores; that is intended.
+Written out in full, with every coefficient:
 
-There is also a **financial version** (`R_fin`), which uses only the freeze and bank-blocking types. It is meant for comparison with an economic model's probability of a reserve freeze.
+```
+direct articles:  τ_a = threat_a / 3
+lessons:          τ_a = threat_a / 3 × λ × m_a
 
-## Two extra knobs
+R_t = [ 1 - exp( -κ × Σ(τ_a × c_a) / D_t ) ]  ×  [ Σ(τ_a × w_a × s_a) / Σ τ_a ]
+      \__________________ P_t ______________/     \___________ I_t ___________/
+```
 
-- **Lessons from third countries (λ).** When the US freezes Russia's reserves, a Chinese article may say "this could happen to us". Those articles count, but with their threat multiplied by λ (default 0.5).
-- **κ** controls how fast P climbs as articles pile up (default 1; to be calibrated later).
+Where each coefficient acts:
 
-Both can be changed in the dashboard (`docs/sanction_risk_dashboard.html`) without rescoring.
+- **λ and m** are part of τ, so they change both P and I (they set how much a lesson article counts in the severity average).
+- **c** appears only inside Fc, so it changes P and never I.
+- **w and s** appear only in v, so they change I and never P.
+
+(Why an exponential, what κ means and how it could be calibrated: [`sanction_risk_probability.md`](sanction_risk_probability.md).)
+
+The exponential keeps P between 0 and 1: more articles push it up, but it never exceeds 1. If no article in the period carries a threat (Σ τ = 0), P = 0, I is undefined and the dashboard shows R = 0. The dashboard and this document quote **R × 1000**.
+
+**Rolling averages** add up the sums Σ τ, Σ τ×c, Σ τ×v and D over the whole window and only then apply the formulas. They are not averages of the monthly R values.
+
+## Step 4: the variants
+
+**Financial index R_fin.** Only articles with a financial measure (freeze or bank blocking) are counted, and only those types set the weight:
+
+```
+Fc_fin = Σ (τ_a × c_a) / D_t                 over articles with a financial type
+I_fin  = Σ (τ_a × w_fin,a × s_a) / Σ τ_a     w_fin = 1.0 (freeze) or 0.8 (bank blocking), the larger if both
+R_fin  = [ 1 - exp(-κ × Fc_fin) ] × I_fin
+```
+
+It is meant for comparison with an economic model's probability of a reserve freeze.
+
+**Tone factor off.** Set c_a = 1 for every article, so Fc_t = F_t. m is unchanged.
+
+**Tariffs excluded.** Drop the articles whose only measure type is a tariff from all the sums. In articles that list a tariff and something else, take w_a over the other types. D_t does not change.
+
+## A worked example
+
+A month with D = 1,000 articles, of which three enter the index, with λ = 0.5 and κ = 1.
+
+| | Article | τ | c | v = w × s |
+|---|---|---|---|---|
+| A | New chip export controls on a sector (threat 3), presented as an alarming danger to the whole economy | 3/3 = 1 | alarmed, economy: 2.0 | 0.5 × 0.8 = 0.40 |
+| B | New freeze of Russian reserves (threat 3): China is explicitly exposed, a similar measure is possible; warning tone, economy-wide reach | 3/3 × 0.5 × 0.7 = 0.35 | warning, economy: 1.5 | 1.0 × 1.0 = 1.00 |
+| C | General complaint about US tariffs on a sector (threat 1), brushed off | 1/3 = 0.333 | dismissive, sector: 0.6 | 0.3 × 0.8 = 0.24 |
+
+The sums:
+
+```
+Σ τ     = 1 + 0.35 + 0.333                        = 1.683
+Σ τ × c = 1×2.0 + 0.35×1.5 + 0.333×0.6            = 2.725
+Σ τ × v = 1×0.40 + 0.35×1.00 + 0.333×0.24         = 0.830
+```
+
+Then:
+
+```
+Fc = 2.725 / 1000                = 0.002725
+P  = 1 - exp(-1 × 0.002725)      = 0.002721
+I  = 0.830 / 1.683               = 0.493
+R  = 0.002721 × 0.493            = 0.001342    ->  R × 1000 = 1.34
+```
+
+The same month under the variants:
+
+| Variant | Fc | P | I | R × 1000 |
+|---|---|---|---|---|
+| As above | 0.002725 | 0.002721 | 0.493 | 1.34 |
+| Tone factor off | 0.001683 | 0.001682 | 0.493 | 0.83 |
+| Tariffs excluded (C dropped) | 0.002525 | 0.002522 | 0.556 | 1.40 |
+| Financial index (B only) | 0.000525 | 0.000525 | 1.000 | 0.52 |
+
+Excluding tariffs can raise R, as here: dropping a mild article lowers P a little but raises the average severity I more.
+
+## Controls on the dashboard
+
+The dashboard (`docs/sanction_risk_dashboard.html`) recomputes the index in the browser, without rescoring:
+
+- **κ** and **λ**: the two scale parameters above.
+- **Tone factor** (on by default): off sets c = 1 for every article. The lesson multiplier m stays.
+- **Tariffs** (excluded by default): an article whose only measure is a tariff or anti-dumping duty is dropped, and in the others the tariff type no longer counts towards severity. Tariff articles are still read and scored.
 
 ## What to keep in mind
 
 - It measures what the newspaper emphasises, which may differ from what officials really fear.
 - The classifications are model estimates, so a sample is labelled by hand to measure how often the model is right (`scripts/sanction_risk_label_sample.py`).
+- Tone and future reach are more open to interpretation than the other answers, so check their agreement with the hand labels before relying on the tone factor.
 - Articles that fail the keyword filter count as "not relevant", so the filter's recall matters; it can be checked with a recall sample (`--recall-sample`).
+- Articles scored with the earlier prompt version (`srus-v1`) have no tone or lesson answers; c and m are then 1.

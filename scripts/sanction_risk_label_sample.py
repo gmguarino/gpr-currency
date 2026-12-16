@@ -2,12 +2,14 @@
 
 1. uv run python scripts/sanction_risk_label_sample.py            # writes data/processed/sanction_risk_label_sample.csv
    Stratified random sample (default 400, fixed seed) of the scored articles, strata = relevant x threat level, with
-   blank columns relevant / threat / types / scope to fill in by hand (relevant: true/false; threat 0-3; types:
-   ';'-separated from the type list; scope: firm/sector/economy). Model answers are withheld to avoid anchoring.
+   blank columns relevant / threat / types / scope / tone / future_reach to fill in by hand (relevant: true/false;
+   threat 0-3; types: ';'-separated from the type list; scope: firm/sector/economy; tone: dismissive/neutral/warning/
+   alarmed; future_reach: firm/sector/economy). Model answers are withheld to avoid anchoring.
 2. fill the CSV in (relevant = false rows need no other field)
 3. uv run python scripts/sanction_risk_label_sample.py --evaluate
    Agreement with the model: accuracy of relevant, accuracy / Cohen's kappa (plain and quadratic-weighted) of threat,
-   per-type precision / recall, scope accuracy (on articles both call relevant).
+   per-type precision / recall, scope, tone (also quadratic-weighted kappa) and future_reach accuracy (on articles both call relevant
+   and the hand label is filled in; needs scores from srus-v2).
 """
 
 import argparse
@@ -16,10 +18,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from sanction_risk_common import TYPES
+from sanction_risk_common import TONES, TYPES
 
 PROC = Path("data/processed")
-LABELS = ["relevant", "threat", "types", "scope"]
+LABELS = ["relevant", "threat", "types", "scope", "tone", "future_reach"]
 
 
 def stratified_sample(scores: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
@@ -75,6 +77,15 @@ def evaluate(sample: pd.DataFrame, scores: pd.DataFrame) -> None:
           f"kappa {cohen_kappa(both['threat_hand'], both['threat_model']):.3f}, "
           f"quadratic-weighted kappa {cohen_kappa(both['threat_hand'], both['threat_model'], 'quadratic'):.3f}")
     print("scope: accuracy", f"{(both['scope_hand'] == both['scope_model']).mean():.3f}")
+    for col in ("tone", "future_reach"):  # srus-v2 fields; skipped when not hand-labelled or not scored yet
+        if f"{col}_model" not in both or both[f"{col}_hand"].isna().all():
+            continue
+        x = both.dropna(subset=[f"{col}_hand"])
+        line = f"{col} (n={len(x)}): accuracy {(x[f'{col}_hand'] == x[f'{col}_model']).mean():.3f}"
+        if col == "tone":
+            a, b = x["tone_hand"].map(TONES.index), x["tone_model"].map(TONES.index)
+            line += f", kappa {cohen_kappa(a, b):.3f}, quadratic-weighted kappa {cohen_kappa(a, b, 'quadratic'):.3f}"
+        print(line)
     th, tm = both["types_hand"].map(_types), both["types_model"].map(_types)
     print("type            precision  recall  (hand n)")
     for t in TYPES:

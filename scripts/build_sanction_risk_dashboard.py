@@ -20,8 +20,8 @@ import pandas as pd
 
 TEMPLATE = Path(__file__).with_name("sanction_risk_dashboard_template.html")
 PROC = Path("data/processed")
-SUM_COLS = [f"{n}_{part}" for n in ("sum_tau", "sum_tau_v", "sum_tau_fin", "sum_tau_v_fin") for part in ("direct", "lesson")]
-COLS = ["articles_total", "n_relevant", *(f"n_threat{k}" for k in range(4)), *SUM_COLS]
+SUM_COLS = [f"{n}_{part}" for n in ("sum_tau", "sum_tau_v", "sum_tau_fin", "sum_tau_v_fin", "sum_tau_nt", "sum_tau_v_nt", "sum_tau_c", "sum_tau_c_fin", "sum_tau_c_nt") for part in ("direct", "lesson")]
+COLS = ["articles_total", "n_relevant", "n_relevant_nt", *(f"n_threat{k}{x}" for x in ("", "_nt") for k in range(4)), *SUM_COLS]
 
 
 MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}

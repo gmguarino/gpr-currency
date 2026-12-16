@@ -117,10 +117,14 @@
       <span class="lbl">Aggregation</span>
       <div class="seg" id="gran" role="group" aria-label="Aggregation"></div>
     </span>
-    <span class="lbl" title="P = 1 - exp(-kappa F)">&kappa; (probability scale)</span>
+    <span class="lbl" title="P = 1 - exp(-kappa Fc), Fc = tone-weighted F">&kappa; (probability scale)</span>
     <div class="seg" id="kappa" role="group" aria-label="kappa"></div>
     <span class="lbl" title="Weight of articles that draw a lesson from sanctions on a third country">&lambda; (third-country lessons)</span>
     <div class="seg" id="lambda" role="group" aria-label="lambda"></div>
+    <span class="lbl" title="Include articles about tariffs and trade-remedy duties (articles whose only measure is a tariff, and the tariff type in the severity)">Tariffs</span>
+    <div class="seg" id="tariff" role="group" aria-label="tariffs"></div>
+    <span class="lbl" title="Weight each article's threat in the exponent by its tone and by how widely the measure could spread across China (grid in sanction_risk_common.py). Off = plain F, as in the earlier index">Tone factor</span>
+    <div class="seg" id="tone" role="group" aria-label="tone factor"></div>
   </div>
 
   <div class="filters" role="group" aria-label="Key dates">
@@ -200,7 +204,9 @@ function labelYear(p) {
 const nf = new Intl.NumberFormat('en');
 const sum = (a, i, j) => { let s = 0; for (let k = i; k < j; k++) s += a[k]; return s; };
 
-const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all' };
+const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all', tariff: false, tone: true };
+// the *_nt columns are the same sums without tariffs (tariff-only articles dropped, the tariff type ignored in the severity)
+const NT = () => state.tariff ? '' : '_nt';
 const EV_TYPES = ['Trade', 'Tech', 'Fin/Sanctions', 'Diplomatic'];
 // the period (month 'YYYY-MM' or week-start Monday) that contains a date
 function periodOf(date) {
@@ -220,24 +226,26 @@ function agg(i, j) {
   const t = name => sum(D[name + '_direct'], i, j) + state.lambda * sum(D[name + '_lesson'], i, j);
   const tot = sum(D.articles_total, i, j);
   const r = { tot };
-  for (const [sfx, a, b] of [['', 'sum_tau', 'sum_tau_v'], ['f', 'sum_tau_fin', 'sum_tau_v_fin']]) {
+  for (const [sfx, a, b, c] of [['', 'sum_tau' + NT(), 'sum_tau_v' + NT(), 'sum_tau_c' + NT()], ['f', 'sum_tau_fin', 'sum_tau_v_fin', 'sum_tau_c_fin']]) {
     const tau = t(a), tv = t(b);
-    const F = tot > 0 ? tau / tot : 0, I = tau > 1e-12 ? tv / tau : null, P = 1 - Math.exp(-state.kappa * F);
+    // tone factor c (grid: tone x future reach) multiplies each article's tau inside the exponent only
+    const F = tot > 0 ? tau / tot : 0, I = tau > 1e-12 ? tv / tau : null;
+    const Fc = state.tone && tot > 0 ? t(c) / tot : F, P = 1 - Math.exp(-state.kappa * Fc);
     r['tau' + sfx] = tau; r['F' + sfx] = F; r['I' + sfx] = I; r['P' + sfx] = P; r['R' + sfx] = I == null ? 0 : P * I;  // no threat: P = 0, so R = 0
   }
   return r;
 }
 const METRICS = {
-  R: { name: 'R^US', desc: 'R = P x I: the perceived probability of being sanctioned times the perceived severity of the measures, shown x1000. P = 1 - exp(-κF), F = threat-weighted share of the month\'s articles about US or allied measures against China; I = their average severity (financial freeze 1.0 ... individual sanctions 0.1, times scope).',
+  R: { name: 'R^US', desc: 'R = P x I: the perceived probability of being sanctioned times the perceived severity of the measures, shown x1000. P = 1 - exp(-κFc), Fc = threat-weighted share of the month\'s articles about US or allied measures against China, each article weighted by its tone and by how widely the measure could spread across China (Tone factor control); I = their average severity (financial freeze 1.0 ... individual sanctions 0.1, times scope).',
        val: i => agg(i, i + 1).R * 1000, roll: i => agg(i - W + 1, i + 1).R * 1000, fmt: v => v.toFixed(2), tick: v => v },
   Rf: { name: 'Financial R', desc: 'The same index restricted to financial measures (reserve or asset freezes, SWIFT cut-off, blocking sanctions on banks), x1000. This is the sub-index to compare with a model\'s freeze probability.',
        val: i => agg(i, i + 1).Rf * 1000, roll: i => agg(i - W + 1, i + 1).Rf * 1000, fmt: v => v.toFixed(2), tick: v => v },
-  P: { name: 'Probability P', desc: 'Perceived probability of sanctions, P = 1 - exp(-κF), where F is the threat-weighted number of relevant articles divided by all articles. Shown in percent.',
+  P: { name: 'Probability P', desc: 'Perceived probability of sanctions, P = 1 - exp(-κFc), where Fc is the threat-weighted number of relevant articles divided by all articles. Shown in percent.',
        val: i => agg(i, i + 1).P * 100, roll: i => agg(i - W + 1, i + 1).P * 100, fmt: v => v.toFixed(2) + '%', tick: v => v + '%' },
   I: { name: 'Severity I', desc: 'Average severity of the measures discussed, weighted by threat (0 to 1): financial freeze 1.0, blocking sanctions on banks 0.8, export controls 0.5, investment bans 0.4, tariffs 0.3, individual sanctions 0.1, times 0.5 for a single firm or 0.8 for a sector. Blank when no relevant article conveys a threat.',
        val: i => agg(i, i + 1).I, roll: i => agg(i - W + 1, i + 1).I, fmt: v => v.toFixed(2), tick: v => v },
   n: { name: 'Relevant articles', desc: 'Number of articles about US or allied sanctions on China, the China camp, or a third-country lesson (every threat level, before weighting).',
-       val: i => D.n_relevant[i], roll: i => sum(D.n_relevant, i - W + 1, i + 1) / W, fmt: v => nf.format(Math.round(v)), tick: v => nf.format(v) },
+       val: i => D['n_relevant' + NT()][i], roll: i => sum(D['n_relevant' + NT()], i - W + 1, i + 1) / W, fmt: v => nf.format(Math.round(v)), tick: v => nf.format(v) },
 };
 const RANGES = [
   { id: 'all', label: 'All years', years: null }, { id: '10', label: 'Last 10 years', years: 10 },
@@ -473,8 +481,8 @@ function renderAll() {
   [
     { cls: 'hero', k: 'R^US (x1000), selected range', v: (r.R * 1000).toFixed(2), n: 'Perceived probability x severity, from the range totals' },
     { k: 'Financial R (x1000)', v: (r.Rf * 1000).toFixed(2), n: 'Freezes, SWIFT, blocking sanctions only' },
-    { k: 'Relevant articles', v: nf.format(sum(D.n_relevant, a, N)), n: `of ${nf.format(r.tot)} published` },
-    { k: 'Threat 3 articles', v: nf.format(sum(D.n_threat3, a, N)), n: 'Measures announced, in force or imminent' },
+    { k: 'Relevant articles', v: nf.format(sum(D['n_relevant' + NT()], a, N)), n: `of ${nf.format(r.tot)} published` },
+    { k: 'Threat 3 articles', v: nf.format(sum(D['n_threat3' + NT()], a, N)), n: 'Measures announced, in force or imminent' },
     { k: 'Peak ' + UNIT, v: fmtPeriod(D.p[pk]), n: 'R = ' + pkv.toFixed(2) + ' (x1000)' },
   ].forEach(t => {
     const d = h('div', { className: 'tile ' + (t.cls || '') });
@@ -494,7 +502,7 @@ function renderAll() {
   sh.append(si, `Shaded: ≥ ${Z_MIN} σ from the mean of the previous ${ZW} ${UNIT}s (darker = larger deviation)`); lg.appendChild(sh);
 
   const cols = [[NAMES[UNIT][1], i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
-    ['Relevant', i => nf.format(D.n_relevant[i])], ['Threat 1', i => D.n_threat1[i]], ['Threat 2', i => D.n_threat2[i]], ['Threat 3', i => D.n_threat3[i]],
+    ['Relevant', i => nf.format(D['n_relevant' + NT()][i])], ['Threat 1', i => D['n_threat1' + NT()][i]], ['Threat 2', i => D['n_threat2' + NT()][i]], ['Threat 3', i => D['n_threat3' + NT()][i]],
     ['P', i => (agg(i, i + 1).P * 100).toFixed(2) + '%'], ['I', i => { const v = agg(i, i + 1).I; return v == null ? '–' : v.toFixed(2); }],
     ['R x1000', i => (agg(i, i + 1).R * 1000).toFixed(2)], ['Financial R x1000', i => (agg(i, i + 1).Rf * 1000).toFixed(2)]];
   document.getElementById('tbl-sum').textContent = 'Table view of the selected range' + (N - a > TABLE_MAX ? ` (latest ${TABLE_MAX} ${UNIT}s)` : '');
@@ -555,7 +563,7 @@ function drawCharts() {
     });
   }
   THREATS.forEach(t => {
-    const v = D['n_threat' + t.k].slice(a, b);
+    const v = D['n_threat' + t.k + NT()].slice(a, b);
     let pi = 0; v.forEach((x, i) => { if (x > v[pi]) pi = i; });
     document.getElementById('pk-' + t.k).textContent =
       v[pi] > 0 ? `${t.d} · peak ${nf.format(v[pi])} in ${fmtPeriod(months[pi])} · ${nf.format(v.reduce((x, y) => x + y, 0))} total` : `${t.d} · none in range`;
@@ -583,6 +591,8 @@ function buildControls() {
   segment(document.getElementById('evtype'), [['all', 'All'], ...EV_TYPES.map(t => [t, t]), ['off', 'Hidden']], state.ev, k => { state.ev = k; renderAll(); });
   segment(document.getElementById('kappa'), KAPPAS.map(k => [k, String(k)]), state.kappa, k => { state.kappa = k; renderAll(); });
   segment(document.getElementById('lambda'), LAMBDAS.map(k => [k, String(k)]), state.lambda, k => { state.lambda = k; renderAll(); });
+  segment(document.getElementById('tariff'), [[false, 'Excluded'], [true, 'Included']], state.tariff, k => { state.tariff = k; renderAll(); });
+  segment(document.getElementById('tone'), [[true, 'On'], [false, 'Off']], state.tone, k => { state.tone = k; renderAll(); });
   document.getElementById('note').innerHTML =
     `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in selected windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days.`;
 }
