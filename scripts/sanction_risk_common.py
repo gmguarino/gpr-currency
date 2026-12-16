@@ -1,10 +1,13 @@
 """R^US: China's perceived risk of being sanctioned by the US and its allies, as conveyed by People's Daily.
 
-Indicator (per month or week t; D_t = all articles, S_t = relevant articles):
-  tau_a  = threat/3 in {0, 1/3, 2/3, 1}, multiplied by lambda for third-country-lesson articles
+Indicator (per month, week or day t; D_t = all articles, S_t = relevant articles):
+  tau_a  = threat/3 in {0, 1/3, 2/3, 1}, multiplied by lambda x m_a for third-country-lesson articles
+           (m_a from the LESSON_GRID: how directly the lesson points at China, how transferable the measure is)
   v_a    = max type weight x scope multiplier (weights below, kept in code so they change without rescoring)
+  c_a    = TONE_REACH_C[tone][future_reach]: the article's tone x how widely the measure could spread across China
   F_t    = sum tau_a / |D_t|           I_t = sum tau_a v_a / sum tau_a
-  P_t    = 1 - exp(-kappa F_t)         R_t = P_t x I_t
+  Fc_t   = sum tau_a c_a / |D_t|
+  P_t    = 1 - exp(-kappa Fc_t)        R_t = P_t x I_t
   R^fin_t: the same restricted to financial measures (financial_freeze, financial_blocking).
 
 The model only classifies the measures an article describes (this module's prompt); it never grades the harm.
@@ -18,7 +21,7 @@ from gpr_common import RISK_KEYWORDS
 
 # Identifies the wording of the prompt/schema. Stored with every result; score_sanction_risk.py refuses to mix versions.
 # Bump it whenever SYSTEM / TASK / RULES / the schemas change, then rescore (move old sanction_risk_* results aside).
-SANCTION_RISK_PROMPT_VERSION = "srus-v1"
+SANCTION_RISK_PROMPT_VERSION = "srus-v2"
 
 # ----------------------------------------------------------------------------------------------
 # Weights (code, not prompt)
@@ -33,6 +36,48 @@ FIN_TYPES = frozenset({"financial_freeze", "financial_blocking"})
 SCOPES = ["firm", "sector", "economy"]
 SCOPE_MULT = {"firm": 0.5, "sector": 0.8, "economy": 1.0}
 DEFAULT_SCOPE = "economy"  # used when the scope is missing or unreadable
+
+# Tone grid: how the article frames the risk (wording, not harm) x how widely the measure could spread across China if it
+# escalates (not the measure as it stands: that is `scope`, which feeds the severity I). The model only picks the two
+# categories; c is read from this grid and enters the exponent of P. neutral x sector = 1 keeps the scale of the old index.
+TONES = ["dismissive", "neutral", "warning", "alarmed"]
+REACHES = ["firm", "sector", "economy"]
+DEFAULT_TONE, DEFAULT_REACH = "neutral", "sector"
+TONE_REACH_C = {
+    "dismissive": {"firm": 0.5, "sector": 0.6, "economy": 0.7},
+    "neutral": {"firm": 0.8, "sector": 1.0, "economy": 1.2},
+    "warning": {"firm": 1.0, "sector": 1.25, "economy": 1.5},
+    "alarmed": {"firm": 1.2, "sector": 1.6, "economy": 2.0},
+}
+
+# Lesson grid (third-country-lesson articles only): how the article ties the sanction on the third country to China x how
+# transferable the measure is. m in [0, 1] multiplies lambda for that article.
+LINKS = ["none", "implicit", "explicit"]
+TRANSFERS = ["none", "possible", "threatened"]
+LESSON_GRID = {
+    "implicit": {"none": 0.2, "possible": 0.4, "threatened": 0.7},
+    "explicit": {"none": 0.4, "possible": 0.7, "threatened": 1.0},
+}
+
+
+def _missing(v) -> bool:
+    return v is None or v != v or v == ""  # None, NaN or empty (results scored before srus-v2)
+
+
+def reach_coef(tone: str | None, reach: str | None, use_tone: bool = True) -> float:
+    """Exponent factor c for the article's tone and future reach (1 if switched off or unknown, as in srus-v1)."""
+    if not use_tone or (_missing(tone) and _missing(reach)):
+        return 1.0
+    return TONE_REACH_C.get(tone, TONE_REACH_C[DEFAULT_TONE]).get(reach, TONE_REACH_C[DEFAULT_TONE][DEFAULT_REACH])
+
+
+def lesson_mult(link: str | None, transfer: str | None, use_grid: bool = True) -> float:
+    """Multiplier m of lambda for a third-country-lesson article (1 if unknown, as in srus-v1; an unreadable link counts as implicit)."""
+    if not use_grid or (_missing(link) and _missing(transfer)):
+        return 1.0
+    row = LESSON_GRID.get(link, LESSON_GRID["implicit"])
+    return row.get(transfer, row["none"])
+
 
 SANCTIONERS = ["us", "us_ally", "other"]
 TARGETS = ["china", "china_camp", "third_country", "none"]
@@ -122,7 +167,7 @@ SYSTEM = (
 
 TASK = """Read the following People's Daily article excerpt and fill in the fields below.
 
-relevant: true if the article concerns sanctions or similar coercive measures (sanctions, asset freezes, SWIFT or banking restrictions, export controls, Entity List and other blacklists, investment bans or delistings, tariffs, trade-remedy duties, secondary sanctions, long-arm jurisdiction) imposed or threatened by the United States or its allies (EU, UK, Japan, Australia, Canada, South Korea, NATO members, G7) AND whose target is China, Chinese entities (firms, banks, officials, individuals, Hong Kong) or the China camp (Russia, Iran, North Korea, Belarus and others presented as being in the same bloc as China), OR a third-country lesson (see below). Otherwise false, and the remaining fields take their empty values (sanctioner "other", target "none", threat 0, types [], scope "economy", both flags false).
+relevant: true if the article concerns sanctions or similar coercive measures (sanctions, asset freezes, SWIFT or banking restrictions, export controls, Entity List and other blacklists, investment bans or delistings, tariffs, trade-remedy duties, secondary sanctions, long-arm jurisdiction) imposed or threatened by the United States or its allies (EU, UK, Japan, Australia, Canada, South Korea, NATO members, G7) AND whose target is China, Chinese entities (firms, banks, officials, individuals, Hong Kong) or the China camp (Russia, Iran, North Korea, Belarus and others presented as being in the same bloc as China), OR a third-country lesson (see below). Otherwise false, and the remaining fields take their empty values (sanctioner "other", target "none", threat 0, types [], scope "economy", both flags false, tone "neutral", future_reach "sector", china_link and transferability "none").
 
 sanctioner: "us", "us_ally" (allies acting without the US, or jointly with it) or "other".
 
@@ -147,7 +192,15 @@ scope: "firm", "sector" or "economy" (economy-wide), by how widely the measure a
 
 third_country_lesson: true if sanctions on a third country (e.g. the 2022 freeze of Russian reserves) are explicitly linked by the article to China's own exposure or vulnerability; such an article is also relevant, with target "third_country". When this is true, threat, types and scope describe the measure reported on the third country (a new freeze on Russia taking effect: threat 3, "financial_freeze", "economy"). False otherwise.
 
-impact_downplayed: true if the article says the sanctions are futile, harmless or will fail."""
+impact_downplayed: true if the article says the sanctions are futile, harmless or will fail.
+
+tone: how the article frames the risk of such measures for China, judged from its wording: "dismissive" (the measures are brushed off, ridiculed or presented as bound to fail), "neutral" (plain reporting), "warning" (stresses that the measures could hurt China or escalate), "alarmed" (presents them as a serious, growing or systemic danger to China).
+
+future_reach: how widely the measure could spread across China if it escalates: "firm" (individual firms or people), "sector" (a sector or technology), "economy" (the Chinese economy or financial system as a whole). Judge the potential reach the article points to, not the measure as it stands today.
+
+china_link (only when third_country_lesson is true; otherwise "none"): "implicit" if the article invites the reader to draw the parallel with China, "explicit" if it states that China could be exposed in the same way.
+
+transferability (only when third_country_lesson is true; otherwise "none"): "none" if the measure could hardly be applied to China, "possible" if a similar measure could be applied to China, "threatened" if a similar measure is already being prepared or threatened against China."""
 
 RULES = """Rules:
 1. Classify the type and the strength of the measure, never the article's own assessment of the harm. The amount of damage the article claims or denies has no bearing on threat, types or scope.
@@ -159,9 +212,9 @@ RULES = """Rules:
 _PROMPT = TASK + "\n\n" + RULES + "\n\n{reply}\n\nTitle: {title}\n\nExcerpt:\n{text}"
 
 _REPLY_WITH_REASON = ('Reply as JSON with "relevant", "sanctioner", "target", "threat", "types", "scope", "third_country_lesson", '
-                      '"impact_downplayed" and "reason" (at most 20 words, in English).')
-_REPLY_SCORE_ONLY = ('Reply as JSON with "relevant", "sanctioner", "target", "threat", "types", "scope", "third_country_lesson" '
-                     'and "impact_downplayed" only.')
+                      '"impact_downplayed", "tone", "future_reach", "china_link", "transferability" and "reason" (at most 20 words, in English).')
+_REPLY_SCORE_ONLY = ('Reply as JSON with "relevant", "sanctioner", "target", "threat", "types", "scope", "third_country_lesson", '
+                     '"impact_downplayed", "tone", "future_reach", "china_link" and "transferability" only.')
 
 _PROPS = {
     "relevant": {"type": "boolean"},
@@ -172,6 +225,10 @@ _PROPS = {
     "scope": {"type": "string", "enum": SCOPES},
     "third_country_lesson": {"type": "boolean"},
     "impact_downplayed": {"type": "boolean"},
+    "tone": {"type": "string", "enum": TONES},
+    "future_reach": {"type": "string", "enum": REACHES},
+    "china_link": {"type": "string", "enum": LINKS},
+    "transferability": {"type": "string", "enum": TRANSFERS},
 }
 SCHEMA = {
     "type": "object",

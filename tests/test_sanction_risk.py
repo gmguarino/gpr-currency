@@ -93,6 +93,43 @@ def test_fin_uses_only_financial_types():
     assert m["sum_tau"] == pytest.approx(2.0) and m["I"] == pytest.approx((0.8 + 0.3) / 2)
 
 
+def test_without_tariffs():
+    rows = [row("a", "2020-01-05", 3, "tariff"), row("b", "2020-01-06", 3, "tariff;tech_export"),
+            row("c", "2020-01-07", 2, "tech_export"), row("d", "2020-01-08", 3, "")]
+    m = agg_month(rows, {"2020-01": 100}).loc["2020-01"]
+    assert m["n_relevant"] == 4 and m["n_relevant_nt"] == 3  # only the tariff-only article drops out
+    assert m["n_threat3"] == 3 and m["n_threat3_nt"] == 2
+    assert m["sum_tau_nt"] == pytest.approx(1 + 2 / 3 + 1)
+    assert m["sum_tau_v_nt"] == pytest.approx(0.5 + 2 / 3 * 0.5)  # b keeps tech_export only, d has no type
+    assert m["I_nt"] == pytest.approx(m["sum_tau_v_nt"] / m["sum_tau_nt"])
+    assert m["sum_tau_fin"] == 0  # the financial sub-index never contained tariffs
+
+
+def test_tone_and_lesson_grids():
+    assert c.reach_coef("neutral", "sector") == 1.0 and c.reach_coef("alarmed", "economy") == 2.0
+    assert c.reach_coef(None, None) == 1.0 and c.reach_coef(float("nan"), "") == 1.0  # srus-v1 results
+    assert c.reach_coef("alarmed", "economy", use_tone=False) == 1.0
+    assert c.lesson_mult("explicit", "threatened") == 1.0 and c.lesson_mult("implicit", "none") == 0.2
+    assert c.lesson_mult(None, None) == 1.0 and c.lesson_mult("none", "possible") == c.lesson_mult("implicit", "possible")
+    # a more alarmed or wider article never gets a smaller coefficient
+    for t in c.TONES:
+        assert list(c.TONE_REACH_C[t].values()) == sorted(c.TONE_REACH_C[t].values())
+    assert all(c.TONE_REACH_C[a][r] <= c.TONE_REACH_C[b][r] for a, b in zip(c.TONES, c.TONES[1:]) for r in c.REACHES)
+
+
+def test_tone_only_enters_the_exponent_and_lessons_use_the_grid():
+    base = [row("a", "2020-01-05", 3, "tech_export"), row("b", "2020-01-06", 3, "financial_freeze", target="third_country", lesson=True)]
+    plain = agg_month(base, {"2020-01": 100}).loc["2020-01"]
+    tone = {"tone": "alarmed", "future_reach": "economy", "china_link": "explicit", "transferability": "possible"}
+    rows = [{**r, **tone} for r in base]
+    m = agg_month(rows, {"2020-01": 100}).loc["2020-01"]
+    assert m["I"] == pytest.approx((1.0 * 0.5 + 0.5 * 0.7 * 1.0) / (1.0 + 0.5 * 0.7))  # lesson tau = 1 x lambda 0.5 x m 0.7
+    assert m["Fc"] == pytest.approx(2.0 * m["sum_tau"] / 100) and m["P"] == pytest.approx(1 - math.exp(-m["Fc"]))
+    off = agg.aggregate(agg.prepare(pd.DataFrame(rows), use_tone=False).assign(month="2020-01"), "month",
+                        pd.Series({"2020-01": 100}, name="articles_total")).loc["2020-01"]
+    assert off["R"] == pytest.approx(plain["R"]) and off["Fc"] == pytest.approx(off["F"])
+
+
 def test_window_sums_additive():
     rows = [row("a", "2020-01-05", 3, "tariff"), row("b", "2020-02-05", 2, "tech_export"), row("c", "2020-02-09", 1, "tariff")]
     m = agg_month(rows, {"2020-01": 100, "2020-02": 100})
@@ -108,7 +145,7 @@ def args(**kw):
 
 
 GOOD = {"relevant": True, "sanctioner": "us", "target": "china", "threat": 2, "types": ["tariff", "tariff", "tech_export"],
-        "scope": "sector", "third_country_lesson": False, "impact_downplayed": True, "reason": "bill"}
+        "scope": "sector", "third_country_lesson": False, "impact_downplayed": True, "reason": "bill", "tone": "warning", "future_reach": "economy", "china_link": "explicit", "transferability": "threatened"}
 
 
 def test_parse_result_ok_and_dedup():
@@ -116,7 +153,14 @@ def test_parse_result_ok_and_dedup():
     assert r["types"] == ["tariff", "tech_export"] and r["threat"] == 2 and r["impact_downplayed"] is True
 
 
-@pytest.mark.parametrize("bad", [{"threat": 4}, {"threat": True}, {"types": ["nope"]}, {"scope": "global"}, {"target": "x"},
+def test_parse_result_blanks_lesson_fields_for_non_lessons():
+    assert sc.parse_result(GOOD)["china_link"] == "none" and sc.parse_result(GOOD)["transferability"] == "none"
+    r = sc.parse_result({**GOOD, "third_country_lesson": True})
+    assert r["china_link"] == "explicit" and r["transferability"] == "threatened"
+
+
+@pytest.mark.parametrize("bad", [{"tone": "angry"}, {"future_reach": "world"}, {"china_link": "x"}, {"transferability": "x"},
+                                 {"threat": 4}, {"threat": True}, {"types": ["nope"]}, {"scope": "global"}, {"target": "x"},
                                  {"relevant": "yes"}, {"types": "tariff"}])
 def test_parse_result_rejects(bad):
     with pytest.raises((ValueError, KeyError, TypeError)):
@@ -128,7 +172,7 @@ def test_score_one_with_mock(monkeypatch):
     resp = {"usage": {"prompt_tokens": 5, "completion_tokens": 3}}
     monkeypatch.setattr(sc, "chat_json", lambda *a, **k: (GOOD, resp, None))
     r = sc.score_one(art, args())
-    assert r["relevant"] is True and r["prompt"] == "srus-v1" and r["tokens_in"] == 5
+    assert r["relevant"] is True and r["prompt"] == "srus-v2" and r["tokens_in"] == 5
     monkeypatch.setattr(sc, "chat_json", lambda *a, **k: ({**GOOD, "threat": 9}, resp, None))
     assert sc.score_one(art, args())["relevant"] is None  # failure row, retried on re-run
     monkeypatch.setattr(sc, "chat_json", lambda *a, **k: (None, None, "HTTP 500"))
@@ -147,8 +191,8 @@ def test_stage1_aliases_and_keywords():
 
 def test_summarise_and_resume(tmp_path):
     out, csv = tmp_path / "s.jsonl", tmp_path / "s.csv"
-    ok = {"id": "1", "date": "2020-01-01", **sc.parse_result(GOOD), "reason": "r", "model": "m", "prompt": "srus-v1"}
-    bad = {"id": "2", "date": "2020-01-02", "relevant": None, "model": "m", "prompt": "srus-v1", "error": "x"}
+    ok = {"id": "1", "date": "2020-01-01", **sc.parse_result(GOOD), "reason": "r", "model": "m", "prompt": "srus-v2"}
+    bad = {"id": "2", "date": "2020-01-02", "relevant": None, "model": "m", "prompt": "srus-v2", "error": "x"}
     out.write_text("\n".join(json.dumps(r) for r in (bad, ok)) + "\n")
     sc.summarise(out, csv)
     df = pd.read_csv(csv)
@@ -156,7 +200,7 @@ def test_summarise_and_resume(tmp_path):
     done = {r["id"] for r in sc.read_jsonl(out) if r.get("relevant") is not None}
     assert done == {"1"}  # the failed one is retried
     with pytest.raises(SystemExit):
-        sc.check_prompt_version([{"prompt": "gpr-v2"}], out, "srus-v1")
+        sc.check_prompt_version([{"prompt": "gpr-v2"}], out, "srus-v2")
 
 
 # --- label sample

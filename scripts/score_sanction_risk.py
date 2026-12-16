@@ -3,7 +3,7 @@
 Takes the stage-1 candidates (data/processed/sanction_risk_inputs.jsonl from sanction_risk_candidates.py: articles
 mentioning the USA, the EU or the West and a sanction keyword) and sends each excerpt to an OpenAI-compatible chat server such
 as the vLLM server started by deploy/serve_vllm.sh (reached through the SSH tunnel on localhost:8000). The model only
-classifies the measures (relevance, sanctioner, target, threat 0-3, types, scope, flags); the weights that turn this into
+classifies the measures (relevance, sanctioner, target, threat 0-3, types, scope, tone, future reach, lesson link and transferability, flags); the weights that turn this into
 an index are in sanction_risk_common.py, so they can change without rescoring.
 Resumable: every result is appended as soon as it arrives, so re-running continues where it stopped.
 
@@ -25,8 +25,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from sanction_risk_common import (SANCTION_RISK_PROMPT_VERSION as PROMPT_VERSION, SANCTIONERS, SCHEMA, SCHEMA_SCORE_ONLY, SCOPES,
-                                  TARGETS, TYPES, build_messages)
+from sanction_risk_common import (SANCTION_RISK_PROMPT_VERSION as PROMPT_VERSION, LINKS, REACHES, SANCTIONERS, SCHEMA, SCHEMA_SCORE_ONLY,
+                                  SCOPES, TARGETS, TONES, TRANSFERS, TYPES, build_messages)
 from score_gpr import wait_for_server
 from score_sentiment import check_prompt_version, chat_json, ensure_trailing_newline, read_jsonl
 
@@ -53,11 +53,17 @@ def parse_result(parsed: dict) -> dict:
     types = parsed["types"]
     if not isinstance(types, list):
         raise ValueError(f"types is not a list: {types!r}")
+    lesson = _bool(parsed["third_country_lesson"])
+    link, transfer = _enum(parsed["china_link"], LINKS, "china_link"), _enum(parsed["transferability"], TRANSFERS, "transferability")
+    if not lesson:  # the lesson grid only applies to third-country lessons
+        link, transfer = "none", "none"
     return {
         "relevant": _bool(parsed["relevant"]), "sanctioner": _enum(parsed["sanctioner"], SANCTIONERS, "sanctioner"),
         "target": _enum(parsed["target"], TARGETS, "target"), "threat": int(threat),
         "types": sorted({_enum(t, TYPES, "type") for t in types}), "scope": _enum(parsed["scope"], SCOPES, "scope"),
-        "third_country_lesson": _bool(parsed["third_country_lesson"]), "impact_downplayed": _bool(parsed["impact_downplayed"]),
+        "third_country_lesson": lesson, "impact_downplayed": _bool(parsed["impact_downplayed"]),
+        "tone": _enum(parsed["tone"], TONES, "tone"), "future_reach": _enum(parsed["future_reach"], REACHES, "future_reach"),
+        "china_link": link, "transferability": transfer,
     }
 
 
@@ -86,7 +92,7 @@ def summarise(scores_path: Path, csv_out: Path) -> None:
     out = done.rename(columns={"id": "article_id"})
     out["types"] = out["types"].apply(lambda t: ";".join(t) if isinstance(t, list) else "")
     cols = ["article_id", "date", "relevant", "sanctioner", "target", "threat", "types", "scope", "third_country_lesson",
-            "impact_downplayed", "reason"]
+            "impact_downplayed", "tone", "future_reach", "china_link", "transferability", "reason"]
     out[cols].to_csv(csv_out, index=False)
     rel = done[done["relevant"] == True]  # noqa: E712
     print(f"Summary: {len(done)} scored, {len(df) - len(done)} failed (re-run to retry); {len(rel)} relevant "
