@@ -39,76 +39,162 @@ The model only describes what the text says. It never rates how harmful a measur
 
 ## Step 3: turn the answers into numbers
 
-All the numbers below come from fixed lookup tables that we chose ourselves. They live in the code (`scripts/sanction_risk_common.py`), not in the model's prompt, so they can be changed and the index recomputed without asking the model anything again. They are judgement calls and have not yet been calibrated.
+All coefficients come from fixed lookup tables that we chose ourselves. They live in the code (`scripts/sanction_risk_common.py`), not in the model's prompt, so they can be changed and the index recomputed without asking the model anything again. They are judgement calls and have not yet been calibrated.
 
-There are two ingredients, as for weather risk: how likely, and how bad.
+There are two ingredients, as for weather risk: how likely (P), and how bad (I).
 
-### How likely (P)
+### Notation
 
-**Threat score.** The threat level divided by 3: 0, 1/3, 2/3 or 1. For a third-country lesson it is also multiplied by λ and m (below). Call this τ.
+| Symbol | Meaning | Comes from |
+|---|---|---|
+| a | one article that enters the index | |
+| t | the period: a month, week or day | |
+| D_t | number of **all** articles published in t | |
+| threat_a | threat level, 0 to 3 | model |
+| λ | global weight of third-country lessons (default 0.5) | our choice |
+| m_a | lesson multiplier | lesson table |
+| τ_a | weighted threat of the article | formula below |
+| c_a | tone factor | tone table |
+| w_a | weight of the measure type | type table |
+| s_a | scope multiplier | scope table |
+| v_a | severity of the article | w_a × s_a |
+| κ | probability scale (default 1) | our choice |
 
-**Tone factor c.** Each article's τ is weighted by its tone and future reach:
+"Enters the index" means relevant, and either aimed at China or the China camp, or a third-country lesson.
 
-| Tone \ Future reach | firms | sector | economy |
+### Each article: three numbers
+
+**1. Weighted threat τ.**
+
+```
+direct article:        τ_a = threat_a / 3
+third-country lesson:  τ_a = (threat_a / 3) × λ × m_a
+```
+
+m_a depends on how the article ties the sanction to China and on how transferable the measure is:
+
+| m: link to China \ transferability | none | possible | threatened |
+|---|---|---|---|
+| implicit | 0.2 | 0.4 | 0.7 |
+| explicit | 0.4 | 0.7 | 1.0 |
+
+**2. Tone factor c.**
+
+| c: tone \ future reach | firm | sector | economy |
 |---|---|---|---|
 | dismissive | 0.5 | 0.6 | 0.7 |
 | neutral | 0.8 | 1.0 | 1.2 |
 | warning | 1.0 | 1.25 | 1.5 |
 | alarmed | 1.2 | 1.6 | 2.0 |
 
-A neutral article about a sector counts as 1. An alarmed article about the whole economy counts double, a dismissive one about a few firms counts half.
-
-**Lesson multiplier m.** When the US freezes Russia's reserves, a Chinese article may say "this could happen to us". Such articles count, but less than a direct threat: their τ is multiplied by λ (default 0.5) and by m:
-
-| Link to China \ Transferability | none | possible | threatened |
-|---|---|---|---|
-| implicit | 0.2 | 0.4 | 0.7 |
-| explicit | 0.4 | 0.7 | 1.0 |
-
-**The formula.** Add up τ × c over the month and divide by all articles published that month:
+**3. Severity v.**
 
 ```
-Fc = sum(τ × c) / all articles
-P  = 1 - exp(-κ × Fc)
+v_a = w_a × s_a
 ```
 
-Fc (for fear) is the share of the paper's attention going to "China is being threatened", weighted by tone. The exponential keeps P between 0 and 1, like a probability: more articles push it up, but it can never exceed 100%. κ controls how fast it climbs (default 1, to be calibrated later).
+where w_a is the **largest** weight among the article's measure types (0 if it names none) and s_a is the scope multiplier.
 
-### How bad (I)
-
-Each type of measure has a weight:
-
-| Measure | Weight |
+| Measure type | w |
 |---|---|
 | Freezing a country's reserves, SWIFT cut-off | 1.0 |
 | Blocking big banks (incl. secondary sanctions) | 0.8 |
 | Export controls, Entity List, chip bans | 0.5 |
 | Investment bans, delistings | 0.4 |
 | Tariffs | 0.3 |
-| Sanctions on individuals or small firms (and "other") | 0.1 |
+| Sanctions on individuals or small firms, and "other" | 0.1 |
 
-The weight is multiplied by the scope: 0.5 for a single firm, 0.8 for a sector, 1.0 for the whole economy. If an article lists several types, the largest weight is used. I is the average of these severities over the month's articles, weighted by τ, so the more threatening articles count more. The tone factor c does not enter I.
+| Scope | s |
+|---|---|
+| a single firm | 0.5 |
+| a sector | 0.8 |
+| the whole economy | 1.0 |
 
-## Step 4: multiply
+### Each period: add up, then combine
+
+All sums run over the articles a of period t that enter the index.
 
 ```
-R = P × I
+F_t   = Σ τ_a / D_t                 threat share, not weighted by tone (shown for reference)
+Fc_t  = Σ (τ_a × c_a) / D_t         threat share, weighted by tone
+P_t   = 1 - exp(-κ × Fc_t)          probability
+I_t   = Σ (τ_a × v_a) / Σ τ_a       severity
+R_t   = P_t × I_t                   the index
 ```
 
-This is "expected loss = chance × damage". A month with many threats about minor measures and a month with few threats about a reserve freeze can end up with similar scores; that is intended.
+Written out in full, with every coefficient:
 
-There is also a **financial version** (`R_fin`), which uses only the freeze and bank-blocking types. It is meant for comparison with an economic model's probability of a reserve freeze.
+```
+direct articles:  τ_a = threat_a / 3
+lessons:          τ_a = threat_a / 3 × λ × m_a
+
+R_t = [ 1 - exp( -κ × Σ(τ_a × c_a) / D_t ) ]  ×  [ Σ(τ_a × w_a × s_a) / Σ τ_a ]
+      \__________________ P_t ______________/     \___________ I_t ___________/
+```
+
+Where each coefficient acts:
+
+- **λ and m** are part of τ, so they change both P and I (they set how much a lesson article counts in the severity average).
+- **c** appears only inside Fc, so it changes P and never I.
+- **w and s** appear only in v, so they change I and never P.
+
+The exponential keeps P between 0 and 1: more articles push it up, but it never exceeds 1. If no article in the period carries a threat (Σ τ = 0), P = 0, I is undefined and the dashboard shows R = 0. The dashboard and this document quote **R × 1000**.
+
+**Rolling averages** add up the sums Σ τ, Σ τ×c, Σ τ×v and D over the whole window and only then apply the formulas. They are not averages of the monthly R values.
+
+## Step 4: the variants
+
+**Financial index R_fin.** Only articles with a financial measure (freeze or bank blocking) are counted, and only those types set the weight:
+
+```
+Fc_fin = Σ (τ_a × c_a) / D_t                 over articles with a financial type
+I_fin  = Σ (τ_a × w_fin,a × s_a) / Σ τ_a     w_fin = 1.0 (freeze) or 0.8 (bank blocking), the larger if both
+R_fin  = [ 1 - exp(-κ × Fc_fin) ] × I_fin
+```
+
+It is meant for comparison with an economic model's probability of a reserve freeze.
+
+**Tone factor off.** Set c_a = 1 for every article, so Fc_t = F_t. m is unchanged.
+
+**Tariffs excluded.** Drop the articles whose only measure type is a tariff from all the sums. In articles that list a tariff and something else, take w_a over the other types. D_t does not change.
 
 ## A worked example
 
-An article reports new chip export controls on a Chinese sector (threat level 3) and presents them as an alarming danger to the whole economy.
+A month with D = 1,000 articles, of which three enter the index, with λ = 0.5 and κ = 1.
 
-- τ = 3/3 = 1, and c = 2.0 (alarmed, economy), so it adds 2.0 to the sum behind P.
-- Its severity is 0.5 (export controls) × 0.8 (sector) = 0.4, which enters the average I.
+| | Article | τ | c | v = w × s |
+|---|---|---|---|---|
+| A | New chip export controls on a sector (threat 3), presented as an alarming danger to the whole economy | 3/3 = 1 | alarmed, economy: 2.0 | 0.5 × 0.8 = 0.40 |
+| B | New freeze of Russian reserves (threat 3): China is explicitly exposed, a similar measure is possible; warning tone, economy-wide reach | 3/3 × 0.5 × 0.7 = 0.35 | warning, economy: 1.5 | 1.0 × 1.0 = 1.00 |
+| C | General complaint about US tariffs on a sector (threat 1), brushed off | 1/3 = 0.333 | dismissive, sector: 0.6 | 0.3 × 0.8 = 0.24 |
 
-A second article reports a new freeze of Russian reserves (threat level 3) and says China is exposed and a similar measure is possible.
+The sums:
 
-- τ = 1 × 0.5 (λ) × 0.7 (explicit, possible) = 0.35, multiplied by the article's own c in the sum behind P.
+```
+Σ τ     = 1 + 0.35 + 0.333                        = 1.683
+Σ τ × c = 1×2.0 + 0.35×1.5 + 0.333×0.6            = 2.725
+Σ τ × v = 1×0.40 + 0.35×1.00 + 0.333×0.24         = 0.830
+```
+
+Then:
+
+```
+Fc = 2.725 / 1000                = 0.002725
+P  = 1 - exp(-1 × 0.002725)      = 0.002721
+I  = 0.830 / 1.683               = 0.493
+R  = 0.002721 × 0.493            = 0.001342    ->  R × 1000 = 1.34
+```
+
+The same month under the variants:
+
+| Variant | Fc | P | I | R × 1000 |
+|---|---|---|---|---|
+| As above | 0.002725 | 0.002721 | 0.493 | 1.34 |
+| Tone factor off | 0.001683 | 0.001682 | 0.493 | 0.83 |
+| Tariffs excluded (C dropped) | 0.002525 | 0.002522 | 0.556 | 1.40 |
+| Financial index (B only) | 0.000525 | 0.000525 | 1.000 | 0.52 |
+
+Excluding tariffs can raise R, as here: dropping a mild article lowers P a little but raises the average severity I more.
 
 ## Controls on the dashboard
 
