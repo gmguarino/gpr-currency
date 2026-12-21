@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import download_ai_gpr as gpr
 import sanction_risk_aggregates as agg
 import sanction_risk_common as c
 import sanction_risk_label_sample as ls
@@ -241,3 +242,10 @@ def test_fill_days_keeps_a_gapless_series():
     out = wa.fill_days(daily)
     assert list(out.index) == ["2020-01-01", "2020-01-02", "2020-01-03"]
     assert out.loc["2020-01-02", "articles_total"] == 0 and out.loc["2020-01-02", "share_any_usa"] == 0
+
+
+def test_ai_gpr_extract_keeps_both_directions():
+    raw = pd.DataFrame({"Date": ["2009-12-01", "2010-02-01", "2010-01-01"], "USA|China": [1.0, 3.0, 2.0], "China|USA": [4.0, 6.0, 5.0]})
+    out = gpr.extract(raw, "2010-01")
+    assert out["month"].tolist() == ["2010-01", "2010-02"]
+    assert out["us_to_china"].tolist() == [2.0, 3.0] and out["china_to_us"].tolist() == [5.0, 6.0]

@@ -10,7 +10,7 @@
     --page: #f9f9f7; --surface: #fcfcfb;
     --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
     --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.10);
-    --s1: #2a78d6; --ctx: #b3b2aa; --wash: rgba(11,11,11,.05); --alert: #d9822b;
+    --s1: #2a78d6; --s2: #178a62; --ctx: #b3b2aa; --wash: rgba(11,11,11,.05); --alert: #d9822b;
   }
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
@@ -18,7 +18,7 @@
       --page: #0d0d0d; --surface: #1a1a19;
       --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
       --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
-      --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
+      --s1: #3987e5; --s2: #1f9e73; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
     }
   }
   :root[data-theme="dark"] {
@@ -26,7 +26,7 @@
     --page: #0d0d0d; --surface: #1a1a19;
     --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
     --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10);
-    --s1: #3987e5; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
+    --s1: #3987e5; --s2: #1f9e73; --ctx: #5d5c58; --wash: rgba(255,255,255,.06); --alert: #e8a04a;
   }
   * { box-sizing: border-box; }
   body {
@@ -101,6 +101,7 @@
     .tile.hero .v { font-size: 48px; }
   }
   .zoombar { display: flex; align-items: center; gap: 10px; min-height: 28px; margin: 2px 0 6px; font-size: 12.5px; color: var(--muted); }
+  .dl { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; margin-left: auto; }
   .zoombar button { font: inherit; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
   .zoombar button:hover { border-color: var(--muted); }
 </style>
@@ -125,11 +126,16 @@
     <div class="seg" id="tariff" role="group" aria-label="tariffs"></div>
     <span class="lbl" title="Weight each article's threat in the exponent by its tone and by how widely the measure could spread across China (grid in sanction_risk_common.py). Off = plain F, as in the earlier index">Tone factor</span>
     <div class="seg" id="tone" role="group" aria-label="tone factor"></div>
+    <span class="filters-g" style="display:contents" id="cmp-g">
+      <span class="lbl" title="AI-GPR of Iacoviello and Tong for the US-China pair (US newspapers), monthly">Compare with AI-GPR</span>
+      <div class="seg" id="cmp" role="group" aria-label="Compare with AI-GPR"></div>
+    </span>
   </div>
 
   <div class="filters" role="group" aria-label="Key dates">
     <span class="lbl">Key dates (US&ndash;China events)</span>
     <div class="seg" id="evtype" role="group" aria-label="Key dates type"></div>
+    <button type="button" class="dl" id="download" title="The selected date range and aggregation, with the current settings">Download data (CSV)</button>
   </div>
 
   <section class="kpis" id="kpis" aria-label="Summary for the selected range"></section>
@@ -145,6 +151,26 @@
     <div class="legend" id="main-legend"></div>
     <div class="zoombar" id="zoombar"></div>
     <div class="chart" id="main-chart"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-gpr" id="gpr-card">
+    <div class="card-head">
+      <div>
+        <h2 id="h-gpr">US&ndash;China AI-GPR</h2>
+        <p id="gpr-desc"></p>
+      </div>
+    </div>
+    <div class="chart" id="gpr-chart"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-cor" id="cor-card">
+    <div class="card-head">
+      <div>
+        <h2 id="h-cor">Correlation with the US&ndash;China AI-GPR</h2>
+        <p id="cor-desc"></p>
+      </div>
+    </div>
+    <div class="chart" id="cor-chart"></div>
   </section>
 
   <section class="card" aria-labelledby="h-thr">
@@ -180,6 +206,7 @@
 <script>
 const DATA = { month: __DATA__, week: __WEEKLY__, day: __DAILY__ };  // week / day are null when no such CSV was built
 const META = __META__;
+const AIGPR = __AIGPR__;  // {month, us_to_china, china_to_us} or null
 const EVENTS = __EVENTS__;  // [{date, event, types, unverified}] from docs/US-China relations key dates
 const Z_MIN = 1.5;  // shade periods at least this many standard deviations from the trailing mean (full shade at 3)
 let D, N, W, ZW, UNIT, PER_YEAR;
@@ -204,7 +231,8 @@ function labelYear(p) {
 const nf = new Intl.NumberFormat('en');
 const sum = (a, i, j) => { let s = 0; for (let k = i; k < j; k++) s += a[k]; return s; };
 
-const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all', tariff: false, tone: true };
+const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all', tariff: false, tone: true, cmp: AIGPR ? 'us' : 'off' };
+const COR_WIN = 12;  // months in the rolling correlation
 // the *_nt columns are the same sums without tariffs (tariff-only articles dropped, the tariff type ignored in the severity)
 const NT = () => state.tariff ? '' : '_nt';
 const EV_TYPES = ['Trade', 'Tech', 'Fin/Sanctions', 'Diplomatic'];
@@ -231,7 +259,7 @@ function agg(i, j) {
     // tone factor c (grid: tone x future reach) multiplies each article's tau inside the exponent only
     const F = tot > 0 ? tau / tot : 0, I = tau > 1e-12 ? tv / tau : null;
     const Fc = state.tone && tot > 0 ? t(c) / tot : F, P = 1 - Math.exp(-state.kappa * Fc);
-    r['tau' + sfx] = tau; r['F' + sfx] = F; r['I' + sfx] = I; r['P' + sfx] = P; r['R' + sfx] = I == null ? 0 : P * I;  // no threat: P = 0, so R = 0
+    r['tau' + sfx] = tau; r['F' + sfx] = F; r['Fc' + sfx] = Fc; r['I' + sfx] = I; r['P' + sfx] = P; r['R' + sfx] = I == null ? 0 : P * I;  // no threat: P = 0, so R = 0
   }
   return r;
 }
@@ -247,6 +275,34 @@ const METRICS = {
   n: { name: 'Relevant articles', desc: 'Number of articles about US or allied sanctions on China, the China camp, or a third-country lesson (every threat level, before weighting).',
        val: i => D['n_relevant' + NT()][i], roll: i => sum(D['n_relevant' + NT()], i - W + 1, i + 1) / W, fmt: v => nf.format(Math.round(v)), tick: v => nf.format(v) },
 };
+// ---------- comparison with AI-GPR (a monthly series: weeks and days repeat their month; correlation in the monthly view only) ----------
+const CMP = { us: ['US → China', i => AIGPR.us_to_china[i]], cn: ['China → US', i => AIGPR.china_to_us[i]],
+  both: ['Both directions', i => AIGPR.us_to_china[i] + AIGPR.china_to_us[i]] };
+const comparing = () => AIGPR && state.cmp !== 'off';
+function aigprSeries() {  // the chosen AI-GPR direction on the dashboard's months (null where it has no value)
+  const at = new Map(AIGPR.month.map((m, i) => [m, i]));
+  return D.p.map(p => { const m = p.slice(0, 7); return at.has(m) ? CMP[state.cmp][1](at.get(m)) : null; });  // a week takes the month of its Monday
+}
+function pearson(x, y) {
+  const n = x.length, mx = x.reduce((a, b) => a + b, 0) / n, my = y.reduce((a, b) => a + b, 0) / n;
+  let xy = 0, xx = 0, yy = 0;
+  for (let i = 0; i < n; i++) { xy += (x[i] - mx) * (y[i] - my); xx += (x[i] - mx) ** 2; yy += (y[i] - my) ** 2; }
+  return n > 2 && xx > 1e-18 && yy > 1e-18 ? xy / Math.sqrt(xx * yy) : null;
+}
+function ranks(v) {  // average ranks, ties shared
+  const o = v.map((x, i) => [x, i]).sort((a, b) => a[0] - b[0]), r = [];
+  for (let i = 0, j; i < o.length; i = j) {
+    for (j = i; j < o.length && o[j][0] === o[i][0];) j++;
+    for (let k = i; k < j; k++) r[o[k][1]] = (i + j - 1) / 2;
+  }
+  return r;
+}
+// the pairs (metric, AI-GPR) of the periods [i, j) where both exist
+function pairs(all, g, i, j) {
+  const x = [], y = [];
+  for (let k = i; k < j; k++) if (all[k] != null && g[k] != null) { x.push(all[k]); y.push(g[k]); }
+  return [x, y];
+}
 const RANGES = [
   { id: 'all', label: 'All years', years: null }, { id: '10', label: 'Last 10 years', years: 10 },
   { id: '5', label: 'Last 5 years', years: 5 }, { id: '3', label: 'Last 3 years', years: 3 },
@@ -323,7 +379,7 @@ function lineChart(host, cfg) {
   }
 
   ticks.forEach(t => {
-    el('line', { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: t === lo ? 'var(--axis)' : 'var(--grid)', 'stroke-width': 1 }, svg);
+    el('line', { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: t === (cfg.zeroLine ? 0 : lo) ? 'var(--axis)' : 'var(--grid)', 'stroke-width': 1 }, svg);
     el('text', { x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--muted)' }, svg, cfg.tickFmt(t));
   });
   const years = Math.ceil(n / PER_YEAR), step = Math.max(1, Math.ceil(years * 44 / pw));
@@ -493,7 +549,8 @@ function renderAll() {
     ` The background is shaded where a ${UNIT}'s value deviates by ${Z_MIN} or more standard deviations from the mean of the previous ${ZW} ${UNIT}s; the shade deepens up to 3 σ.`;
   document.getElementById('thr-desc').textContent = `Articles per ${UNIT} by the strength of the threat they convey to China. Each chart has its own vertical scale.`;
   const lg = document.getElementById('main-legend'); lg.replaceChildren();
-  [[NAMES[UNIT][0], 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]].forEach(([name, c, dashed]) => {
+  const keys = [[NAMES[UNIT][0], 'var(--s1)', false], [`${W}-${UNIT} average`, 'var(--ink)', true]];
+  keys.forEach(([name, c, dashed]) => {
     const s = h('span'); const i = h('i');
     if (dashed) { i.style.background = 'none'; i.style.borderTop = `2px dashed ${c}`; i.style.height = '0'; } else i.style.background = c;
     s.append(i, name); lg.appendChild(s);
@@ -543,16 +600,19 @@ function drawCharts() {
   const vals = [], avg = [];
   for (let i = a; i < b; i++) { vals.push(M.val(i)); avg.push(i >= W - 1 ? M.roll(i) : null); }
   const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
+  const series = [
+    { name: NAMES[UNIT][0], color: 'var(--s1)', vals },
+    { name: `${W}-${UNIT} average`, color: 'var(--ink)', dash: '7 5', vals: avg, endDot: true, endLabel: true },
+  ];
   lineChart(document.getElementById('main-chart'), {
     months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(shadeBase(M, all), ZW).slice(a, b), onZoom: setZoom, onZoomReset: resetZoom,
     events: shownEvents().map(e => ({ month: periodOf(e.date) })),
     eventsAt: i => shownEvents().filter(e => periodOf(e.date) === months[i]).map(evText),
     aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
-    series: [
-      { name: NAMES[UNIT][0], color: 'var(--s1)', vals },
-      { name: `${W}-${UNIT} average`, color: 'var(--ink)', dash: '7 5', vals: avg, endDot: true, endLabel: true },
-    ],
+    series,
   });
+  drawAiGpr(a, b, months);
+  drawCorrelation(a, b, months, all, M);
   const fc = document.getElementById('facets');
   if (!fc.children.length) {
     THREATS.forEach(t => {
@@ -572,6 +632,73 @@ function drawCharts() {
       aria: `${t.label}: articles per ${UNIT}.`, series: [{ name: t.label, color: 'var(--s1)', vals: v, endDot: true }],
     });
   });
+}
+function drawAiGpr(a, b, months) {
+  const card = document.getElementById('gpr-card');
+  card.hidden = !comparing();
+  if (card.hidden) return;
+  const name = `AI-GPR ${CMP[state.cmp][0]}`;
+  const monthly = UNIT === 'month';
+  document.getElementById('gpr-desc').textContent = `${name} per month (Iacoviello and Tong): geopolitical risk between the two countries in US newspapers, initiator first. The index over all countries averages 100 over 1985-2019.` +
+    (monthly ? '' : ` It is published monthly only, so each ${UNIT} shows the value of its month` + (UNIT === 'week' ? ' (the month of its Monday)' : '') + '.');
+  lineChart(document.getElementById('gpr-chart'), {
+    months, height: 220, mr: 56, fmt: v => v.toFixed(1), tickFmt: v => v, peakSeries: monthly ? 0 : null, peakLabel: monthly, onZoom: setZoom, onZoomReset: resetZoom,
+    events: shownEvents().map(e => ({ month: periodOf(e.date) })),
+    eventsAt: i => shownEvents().filter(e => periodOf(e.date) === months[i]).map(evText),
+    aria: `${name}, monthly values, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}.`,
+    series: [{ name: monthly ? name : `${name} (monthly value)`, color: 'var(--s2)', vals: aigprSeries().slice(a, b) }],
+  });
+}
+function drawCorrelation(a, b, months, all, M) {
+  const card = document.getElementById('cor-card');
+  card.hidden = !comparing();
+  if (card.hidden) return;
+  const desc = document.getElementById('cor-desc'), host = document.getElementById('cor-chart');
+  if (UNIT !== 'month') {
+    desc.textContent = `No correlation in the ${NAMES[UNIT][2]} view: AI-GPR for country pairs is published monthly only, so the ${UNIT}s of a month repeat one value and are not separate observations. Choose the Monthly aggregation to compare.`;
+    host.replaceChildren(); return;
+  }
+  const g = aigprSeries(), [x, y] = pairs(all, g, i0(), N);
+  const dx = x.slice(1).map((v, i) => v - x[i]), dy = y.slice(1).map((v, i) => v - y[i]);
+  const f = r => r == null ? '–' : r.toFixed(2);
+  desc.textContent = `${M.name} against AI-GPR ${CMP[state.cmp][0]}: correlation in each window of the ${COR_WIN} months ending at the date shown. ` +
+    `Over the whole selected range (${x.length} months): Pearson ${f(pearson(x, y))}, rank (Spearman) ${f(pearson(ranks(x), ranks(y)))}, ` +
+    `month-on-month changes ${f(pearson(dx, dy))}. A Pearson value well above the rank one means a few large months drive it.`;
+  const vals = [];
+  for (let i = a; i < b; i++) vals.push(i >= COR_WIN - 1 ? pearson(...pairs(all, g, i - COR_WIN + 1, i + 1)) : null);
+  lineChart(host, {
+    months, height: 200, mr: 56, domain: [-1, 1], domainTicks: [-1, -0.5, 0, 0.5, 1], fmt: v => v.toFixed(2), tickFmt: v => v,
+    zeroLine: true, onZoom: setZoom, onZoomReset: resetZoom,
+    aria: `Rolling ${COR_WIN}-month correlation between ${M.name} and AI-GPR, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}.`,
+    series: [{ name: `${COR_WIN}-month correlation`, color: 'var(--s1)', vals, endDot: true, endLabel: true }],
+  });
+}
+// every period of the selected range (not only the rows of the table view), as computed with the current settings
+function csvData() {
+  const a = i0(), M = METRICS[state.metric], num = (v, d = 6) => v == null ? '' : String(+v.toFixed(d));
+  const cols = [[KEY[UNIT], i => D.p[i]], ['articles_total', i => D.articles_total[i]], ['relevant_articles', i => D['n_relevant' + NT()][i]],
+    ...[0, 1, 2, 3].map(k => [`threat_${k}_articles`, i => D[`n_threat${k}` + NT()][i]]),
+    ...[['F', 'F'], ['Fc', 'Fc'], ['P', 'P'], ['I', 'I'], ['F_fin', 'Ff'], ['Fc_fin', 'Fcf'], ['P_fin', 'Pf'], ['I_fin', 'If']].map(([name, key]) => [name, i => num(agg(i, i + 1)[key], 8)]),
+    ['R_x1000', i => num(agg(i, i + 1).R * 1000)], ['R_fin_x1000', i => num(agg(i, i + 1).Rf * 1000)]];
+  if (AIGPR) {  // monthly values, repeated over the weeks or days of the month
+    const at = new Map(AIGPR.month.map((m, i) => [m, i]));
+    for (const [name, key] of [['ai_gpr_us_to_china', 'us_to_china'], ['ai_gpr_china_to_us', 'china_to_us']]) cols.push([name, i => at.has(D.p[i].slice(0, 7)) ? AIGPR[key][at.get(D.p[i].slice(0, 7))] : '']);
+    if (comparing() && UNIT === 'month') {
+      const all = []; for (let i = 0; i < N; i++) all.push(M.val(i));
+      const g = aigprSeries();
+      cols.push([`corr_${COR_WIN}m_${state.metric}_ai_gpr_${state.cmp}`, i => i >= COR_WIN - 1 ? num(pearson(...pairs(all, g, i - COR_WIN + 1, i + 1))) : '']);
+    }
+  }
+  cols.push(['kappa', () => state.kappa], ['lambda', () => state.lambda], ['tariffs', () => state.tariff ? 'included' : 'excluded'], ['tone_factor', () => state.tone ? 'on' : 'off']);
+  const lines = [cols.map(c => c[0]).join(',')];
+  for (let i = a; i < N; i++) lines.push(cols.map(c => c[1](i)).join(','));
+  return lines.join('\n') + '\n';
+}
+function download() {
+  const url = URL.createObjectURL(new Blob([csvData()], { type: 'text/csv;charset=utf-8' }));
+  const link = h('a', { href: url, download: `sanction_risk_${NAMES[UNIT][2]}_${D.p[i0()]}_${D.p[N - 1]}.csv` });
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function segment(host, items, current, onPick) {
   host.replaceChildren();
@@ -593,8 +720,11 @@ function buildControls() {
   segment(document.getElementById('lambda'), LAMBDAS.map(k => [k, String(k)]), state.lambda, k => { state.lambda = k; renderAll(); });
   segment(document.getElementById('tariff'), [[false, 'Excluded'], [true, 'Included']], state.tariff, k => { state.tariff = k; renderAll(); });
   segment(document.getElementById('tone'), [[true, 'On'], [false, 'Off']], state.tone, k => { state.tone = k; renderAll(); });
+  if (AIGPR) segment(document.getElementById('cmp'), [['us', CMP.us[0]], ['cn', CMP.cn[0]], ['both', CMP.both[0]], ['off', 'Off']], state.cmp, k => { state.cmp = k; renderAll(); });
+  else document.getElementById('cmp-g').style.display = 'none';
+  document.getElementById('download').onclick = download;
   document.getElementById('note').innerHTML =
-    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in selected windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days.`;
+    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in selected windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days. AI-GPR: Iacoviello, M. and J. Tong (2026), “The AI-GPR Index: Measuring Geopolitical Risk using Artificial Intelligence”, <a href="https://www.matteoiacoviello.com/ai_gpr.html">matteoiacoviello.com/ai_gpr.html</a> (CC BY); it measures geopolitical risk between the two countries in US newspapers, not sanction risk as People's Daily conveys it, and the arrow goes from initiator to respondent.`;
 }
 setGran('month');
 buildControls();
