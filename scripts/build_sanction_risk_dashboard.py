@@ -5,6 +5,9 @@ scripts/sanction_risk_dashboard_template.html (hand-written SVG, no external lib
 docs/sanction_risk_dashboard.html. The page recomputes F, I, P, R from the additive sums, so kappa and the
 third-country weight lambda can be changed in the browser without rescoring.
 
+The monthly view compares it with the US-China AI-GPR of Iacoviello and Tong (reference/ai_gpr_us_china_monthly.csv, from
+scripts/download_ai_gpr.py): its own chart under the main one and a rolling correlation chart below that.
+
 The key dates of docs/US–China relations key dates (2017–2025).md are shown as markers on the main chart, in its
 tooltip and in a table (filter by type: Trade, Tech, Fin/Sanctions, Diplomatic).
 
@@ -61,6 +64,13 @@ def parse_events(path: Path) -> list[dict]:
     return sorted(events, key=lambda e: e["date"])
 
 
+def load_ai_gpr(path: Path) -> dict | None:
+    """{month, us_to_china, china_to_us} from download_ai_gpr.py, or None when the file is missing."""
+    if not path.exists():
+        return None
+    return pd.read_csv(path)[["month", "us_to_china", "china_to_us"]].to_dict(orient="list")
+
+
 def load(path: Path, key: str) -> dict:
     df = pd.read_csv(path).sort_values(key)
     missing = [c for c in [key, *COLS] if c not in df]
@@ -78,6 +88,8 @@ def main() -> None:
     p.add_argument("--scores", type=Path, default=PROC / "sanction_risk_scores.csv", help="only to report how many articles were scored")
     p.add_argument("--events", type=Path, default=Path("docs/US–China relations key dates (2017–2025).md"),
                    help="key dates (markdown tables, one section per month); skipped if missing")
+    p.add_argument("--ai-gpr", type=Path, default=Path("reference/ai_gpr_us_china_monthly.csv"),
+                   help="US-China AI-GPR to compare with; the comparison is hidden if missing")
     p.add_argument("--lambda-third", type=float, default=0.5, help="initial weight of third-country-lesson articles")
     p.add_argument("--out", type=Path, default=Path("docs/sanction_risk_dashboard.html"))
     a = p.parse_args()
@@ -92,6 +104,7 @@ def main() -> None:
         print(f"No key dates read from {a.events}: the dashboard shows none")
     html = (TEMPLATE.read_text(encoding="utf-8")
             .replace("__DATA__", json.dumps(monthly)).replace("__WEEKLY__", json.dumps(weekly)).replace("__DAILY__", json.dumps(daily))
+            .replace("__AIGPR__", json.dumps(load_ai_gpr(a.ai_gpr)))
             .replace("__EVENTS__", json.dumps(events, ensure_ascii=False))
             .replace("__META__", json.dumps({"scored": scored, "lambda": a.lambda_third})))
     a.out.parent.mkdir(parents=True, exist_ok=True)
