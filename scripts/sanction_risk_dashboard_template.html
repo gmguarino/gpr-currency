@@ -458,6 +458,7 @@ function lineChart(host, cfg) {
       row.append(key, h('b', {}, cfg.fmt(v)), h('span', {}, s.name));
       tip.appendChild(row);
     });
+    if (cfg.extraAt) tip.appendChild(h('div', { className: 't evh' }, cfg.extraAt(i)));
     const z = cfg.shade ? cfg.shade[i] : null;
     if (z != null) {
       tip.appendChild(h('div', { className: 't evh' },
@@ -606,6 +607,7 @@ function drawCharts() {
   ];
   lineChart(document.getElementById('main-chart'), {
     months, height: 340, mr: 56, fmt: M.fmt, tickFmt: M.tick, peakSeries: 0, peakLabel: true, shade: zScores(shadeBase(M, all), ZW).slice(a, b), onZoom: setZoom, onZoomReset: resetZoom,
+    extraAt: i => `${nf.format(D['n_relevant' + NT()][a + i])} relevant ${D['n_relevant' + NT()][a + i] === 1 ? 'article' : 'articles'} in this ${UNIT}`,
     events: shownEvents().map(e => ({ month: periodOf(e.date) })),
     eventsAt: i => shownEvents().filter(e => periodOf(e.date) === months[i]).map(evText),
     aria: `${M.name} per ${UNIT}, ${fmtPeriod(months[0])} to ${fmtPeriod(months[months.length - 1])}. Use left and right arrow keys to read values.`,
