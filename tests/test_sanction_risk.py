@@ -331,3 +331,27 @@ def test_evaluate_grades(capsys):
     ls.evaluate_grades(both, grades)
     out = capsys.readouterr().out
     assert "n=4" in out and "accuracy 0.750" in out and "within one bin 1.000" in out
+
+
+def test_scale_uses_the_daily_mean_like_the_ai_gpr():
+    rows = [row("a", "2020-01-05", 3, "financial_freeze"), row("b", "2020-01-09", 2, "tech_export")]
+    d = agg.prepare(pd.DataFrame(rows), grades=pd.Series({"a": 0.9, "b": 0.3}))
+    totals = pd.Series({"2020-01-05": 10, "2020-01-09": 30, "2020-01-12": 20, "2020-01-13": 0}, name="articles_total")
+    daily = agg.aggregate(d, "date", totals)
+    scale = agg.score_scale(daily, (2020, 2020))
+    sbar = (0.9 / 10 + 0.3 / 30 + 0 / 20) / 3  # days without an article are skipped; days with articles but no score count 0
+    assert scale == pytest.approx(100 / sbar)
+    assert agg.aggregate(d, "date", totals, scale=scale)["S"][totals > 0].mean() == pytest.approx(100)
+
+
+def test_extensive_margin_counts_articles_above_the_threshold():
+    rows = [row("a", "2020-01-05", 3, "financial_freeze"), row("b", "2020-01-05", 2, "tariff"), row("c", "2020-01-09", 2, "tech_export")]
+    d = agg.prepare(pd.DataFrame(rows), grades=pd.Series({"a": 0.9, "b": 0.6, "c": 0.59}))
+    assert d["high"].tolist() == [1.0, 1.0, 0.0] and d["high_nt"].tolist() == [1.0, 0.0, 0.0]  # 0.6 counts; tariff-only drops out of _nt
+    totals = pd.Series({"2020-01-05": 10, "2020-01-09": 20}, name="articles_total")
+    daily = agg.aggregate(d, "date", totals)
+    scale_ext = agg.score_scale(daily.assign(sum_score=daily["n_score_high"]), (2020, 2020))
+    out = agg.aggregate(d, "date", totals, scale=1.0, scale_ext=scale_ext)
+    assert out["n_score_high"].tolist() == [2, 0] and out["S_ext"].tolist() == pytest.approx([scale_ext * 0.2, 0])
+    assert out["S_ext"].mean() == pytest.approx(100)
+    assert agg.prepare(pd.DataFrame(rows), grades=pd.Series({"a": 0.9, "b": 0.6, "c": 0.59}), high=0.8)["high"].tolist() == [1.0, 0.0, 0.0]

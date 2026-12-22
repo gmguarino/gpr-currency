@@ -231,7 +231,7 @@ function labelYear(p) {
 const nf = new Intl.NumberFormat('en');
 const sum = (a, i, j) => { let s = 0; for (let k = i; k < j; k++) s += a[k]; return s; };
 
-const HAS_S = !!META.score;  // bin-score index S (step 2) available
+const HAS_S = !!META.score, HAS_X = !!META.ext;  // bin-score index S (step 2) available
 const state = { range: 'all', metric: HAS_S ? 'S' : 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all', tariff: false, tone: true, cmp: AIGPR ? 'us' : 'off' };
 const COR_WIN = 12;  // months in the rolling correlation
 // the *_nt columns are the same sums without tariffs (tariff-only articles dropped, the tariff type ignored in the severity)
@@ -267,14 +267,19 @@ function agg(i, j) {
     r.S = tot > 0 ? sc * sum(D['sum_score' + NT()], i, j) / tot : 0;
     r.Sf = tot > 0 ? sc * sum(D.sum_score_fin, i, j) / tot : 0;
   }
+  if (HAS_X) r.Sx = tot > 0 ? D.S_ext_scale[0] * sum(D['n_score_high' + NT()], i, j) / tot : 0;  // extensive margin: articles scoring >= 0.6
   return r;
 }
 const METRICS = {
   ...(HAS_S ? {
-    S: { name: 'R^US score', desc: 'Sanction-risk score of the month: each relevant article is graded from 0 to 1 by a model that reads its extracted features (threat level, type of measure, scope, tone, future reach, lesson link) against a five-bin scale (0-0.2 ... 0.8-1.0); the index is the sum of these scores divided by all articles published, scaled so that its mean over 2010-2019 is 100 (the construction of the AI-GPR). No κ, λ or weights.',
+    S: { name: 'R^US score', desc: 'Sanction-risk score of the month: each relevant article is graded from 0 to 1 by a model that reads its extracted features (threat level, type of measure, scope, tone, future reach, lesson link) against a five-bin scale (0-0.2 ... 0.8-1.0); the index is the sum of these scores divided by all articles published, scaled so that the daily index averages 100 over 2010-2019 (equation 1 of the AI-GPR paper). No κ, λ or weights.',
          val: i => agg(i, i + 1).S, roll: i => agg(i - W + 1, i + 1).S, fmt: v => v.toFixed(1), tick: v => v },
     Sf: { name: 'Financial score', desc: 'The same score restricted to articles describing financial measures (reserve or asset freezes, SWIFT cut-off, blocking sanctions on banks), on the same scale.',
          val: i => agg(i, i + 1).Sf, roll: i => agg(i - W + 1, i + 1).Sf, fmt: v => v.toFixed(1), tick: v => v },
+  } : {}),
+  ...(HAS_X ? {
+    Sx: { name: 'High-score share', desc: 'Extensive-margin variant of the score (the robustness check of the AI-GPR paper): only the articles graded 0.6 or more (bins 4 and 5) count, each as 1, divided by all articles published and scaled so that the daily index averages 100 over 2010-2019. If it moves with the score, the score is driven by how many articles are high-risk and not by small differences within the bins.',
+         val: i => agg(i, i + 1).Sx, roll: i => agg(i - W + 1, i + 1).Sx, fmt: v => v.toFixed(1), tick: v => v },
   } : {}),
   R: { name: HAS_S ? 'R^US (P x I)' : 'R^US', desc: 'R = P x I: the perceived probability of being sanctioned times the perceived severity of the measures, shown x1000. P = 1 - exp(-κFc), Fc = threat-weighted share of the month\'s articles about US or allied measures against China, each article weighted by its tone and by how widely the measure could spread across China (Tone factor control); I = their average severity (financial freeze 1.0 ... individual sanctions 0.1, times scope).',
        val: i => agg(i, i + 1).R * 1000, roll: i => agg(i - W + 1, i + 1).R * 1000, fmt: v => v.toFixed(2), tick: v => v },
@@ -554,7 +559,7 @@ function renderAll() {
   const kp = document.getElementById('kpis'); kp.replaceChildren();
   [
     ...(HAS_S ? [
-      { cls: 'hero', k: 'R^US score, selected range', v: r.S.toFixed(1), n: 'Mean 2010-2019 = 100, from the range totals' },
+      { cls: 'hero', k: 'R^US score, selected range', v: r.S.toFixed(1), n: 'Daily mean 2010-2019 = 100, from the range totals' },
       { k: 'Financial score', v: r.Sf.toFixed(1), n: 'Freezes, SWIFT, blocking sanctions only' },
     ] : [
       { cls: 'hero', k: 'R^US (x1000), selected range', v: (r.R * 1000).toFixed(2), n: 'Perceived probability x severity, from the range totals' },
@@ -585,7 +590,8 @@ function renderAll() {
     ['Relevant', i => nf.format(D['n_relevant' + NT()][i])], ['Threat 1', i => D['n_threat1' + NT()][i]], ['Threat 2', i => D['n_threat2' + NT()][i]], ['Threat 3', i => D['n_threat3' + NT()][i]],
     ['P', i => (agg(i, i + 1).P * 100).toFixed(2) + '%'], ['I', i => { const v = agg(i, i + 1).I; return v == null ? '–' : v.toFixed(2); }],
     ['R x1000', i => (agg(i, i + 1).R * 1000).toFixed(2)], ['Financial R x1000', i => (agg(i, i + 1).Rf * 1000).toFixed(2)],
-    ...(HAS_S ? [['Score', i => agg(i, i + 1).S.toFixed(1)], ['Financial score', i => agg(i, i + 1).Sf.toFixed(1)]] : [])];
+    ...(HAS_S ? [['Score', i => agg(i, i + 1).S.toFixed(1)], ['Financial score', i => agg(i, i + 1).Sf.toFixed(1)]] : []),
+    ...(HAS_X ? [['High-score share', i => agg(i, i + 1).Sx.toFixed(1)]] : [])];
   document.getElementById('tbl-sum').textContent = 'Table view of the selected range' + (N - a > TABLE_MAX ? ` (latest ${TABLE_MAX} ${UNIT}s)` : '');
   const tbl = document.getElementById('tbl'); tbl.replaceChildren();
   const thead = h('thead'), hr = h('tr'); cols.forEach(c => hr.appendChild(h('th', {}, c[0]))); thead.appendChild(hr);
@@ -706,6 +712,7 @@ function csvData() {
     ...[['F', 'F'], ['Fc', 'Fc'], ['P', 'P'], ['I', 'I'], ['F_fin', 'Ff'], ['Fc_fin', 'Fcf'], ['P_fin', 'Pf'], ['I_fin', 'If']].map(([name, key]) => [name, i => num(agg(i, i + 1)[key], 8)]),
     ['R_x1000', i => num(agg(i, i + 1).R * 1000)], ['R_fin_x1000', i => num(agg(i, i + 1).Rf * 1000)]];
   if (HAS_S) cols.push(['S', i => num(agg(i, i + 1).S)], ['S_fin', i => num(agg(i, i + 1).Sf)], ['sum_score', i => num(D['sum_score' + NT()][i], 4)], ['S_scale', () => num(D.S_scale[0], 4)]);
+  if (HAS_X) cols.push(['S_ext', i => num(agg(i, i + 1).Sx)], ['n_score_high', i => D['n_score_high' + NT()][i]]);
   if (AIGPR) {  // monthly values, repeated over the weeks or days of the month
     const at = new Map(AIGPR.month.map((m, i) => [m, i]));
     for (const [name, key] of [['ai_gpr_us_to_china', 'us_to_china'], ['ai_gpr_china_to_us', 'china_to_us']]) cols.push([name, i => at.has(D.p[i].slice(0, 7)) ? AIGPR[key][at.get(D.p[i].slice(0, 7))] : '']);

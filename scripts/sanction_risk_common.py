@@ -12,7 +12,7 @@ Indicator (per month, week or day t; D_t = all articles, S_t = relevant articles
 
 Bin-score index (step 2, simpler alternative to the P x I above; after Iacoviello-Tong's AI-GPR): a second model call reads the
 features extracted by step 1 and assigns each relevant article a score s_a in [0, 1] using five bins (rubric below);
-  S_t = scale x sum s_a / |D_t|   (scale: mean of the monthly S over a base period = 100). No kappa, lambda or grids.
+  S_t = scale x sum s_a / |D_t|   (eq. 1 of Iacoviello-Tong 2026: scale = 1/S-bar, S-bar the mean of the DAILY sum s_a / |D_t| over a base period / 100). No kappa, lambda or grids.
 Scoring: scripts/grade_sanction_risk.py; aggregation: scripts/sanction_risk_aggregates.py.
 
 The model only classifies the measures an article describes (this module's prompt); it never grades the harm.

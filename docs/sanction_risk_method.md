@@ -179,11 +179,12 @@ Articles that are not relevant score 0 and are never sent to the grader. The wor
 **Index.** With D_t = all articles of the period and s_a = 0 for articles that are not relevant or not graded:
 
 ```
-S_t = scale × Σ s_a / D_t
-scale = 100 / mean over the base period (2010–2019) of the monthly  Σ s_a / D_t
+S_t = (1 / S̄) × (1 / D_t) × Σ_{a=1..N_t} s_a
+S̄   = mean over the base period (2010–2019) of  [ (1 / D_t) Σ s_a ]  computed on the DAILY series, divided by 100
 ```
 
-so the monthly S averages 100 over 2010–2019 (the AI-GPR scales to a mean of 100 over 1985–2019; our data start in 2010). The same scale is used for months, weeks and days. Rolling averages add the Σ s_a and the D over the window before dividing, as for R. `S_fin` counts only articles with a financial type (freeze or bank blocking); without tariffs, articles whose only type is a tariff score 0. The AI-GPR documents the normalisation ("aggregates LLM-assigned scores across all articles on each date, normalized by total article count"); its paper gives the exact formula, which was not checked here, so S is the same construction as described on the AI-GPR page.
+This is equation (1) of Iacoviello and Tong (2026), with A_t renamed D_t (all articles published in the period, not just those matching the keywords) and N_t the articles that were scored; S̄ is the constant that gives the index a mean of 100 over the base period. In the code `S_scale = 1 / S̄` (`--base FROM TO`, default 2010 2019).
+so the **daily** S averages 100 over 2010–2019 (the AI-GPR scales to a mean of 100 over 1985–2019; our data start in 2010). As in the paper, the constant is set on the daily index; the same constant is used for weeks and months, which therefore average a little under or over 100 (a mean of daily ratios is not the ratio for the month). Days on which no article was published are skipped when computing S̄. Rolling averages add the Σ s_a and the D over the window before dividing, as for R. `S_fin` counts only articles with a financial type (freeze or bank blocking); without tariffs, articles whose only type is a tariff score 0. Dividing by D_t accounts for changes in the newspaper's output over time and follows the original GPR index; the index is the intensity-weighted share of coverage devoted to sanction risk. Iacoviello and Tong also show that their index is robust to letting the scores enter on the extensive margin (count articles above a threshold) rather than the intensive margin (sum of scores); S is the intensive margin. The extensive-margin variant **S_ext** is also written (dashboard metric "High-score share"): an article counts 1 when its score is at least 0.6 (bins 4 and 5; `--high`), so with n_t = the number of such articles, `S_ext_t = (1 / S̄_ext) × n_t / D_t`, with S̄_ext set on the daily series in the same way as S̄. If S and S_ext move together, the index is driven by how many articles are high-risk and not by small differences within the bins; on our grades their monthly Spearman correlation is 0.81.
 
 Commands: `grade_sanction_risk.py`, then `sanction_risk_aggregates.py --grades …`, then the dashboard (see the README).
 

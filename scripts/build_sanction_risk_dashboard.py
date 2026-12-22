@@ -26,6 +26,7 @@ PROC = Path("data/processed")
 SUM_COLS = [f"{n}_{part}" for n in ("sum_tau", "sum_tau_v", "sum_tau_fin", "sum_tau_v_fin", "sum_tau_nt", "sum_tau_v_nt", "sum_tau_c", "sum_tau_c_fin", "sum_tau_c_nt") for part in ("direct", "lesson")]
 COLS = ["articles_total", "n_relevant", "n_relevant_nt", *(f"n_threat{k}{x}" for x in ("", "_nt") for k in range(4)), *SUM_COLS]
 SCORE_COLS = ["sum_score", "sum_score_nt", "sum_score_fin", "S_scale"]  # bin-score index (step 2); optional: absent without --grades
+EXT_COLS = ["n_score_high", "n_score_high_nt", "S_ext_scale"]  # extensive-margin variant (articles scoring at least 0.6)
 
 
 MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
@@ -77,7 +78,7 @@ def load(path: Path, key: str) -> dict:
     missing = [c for c in [key, *COLS] if c not in df]
     if missing:
         raise SystemExit(f"{path} lacks {missing}: rerun scripts/sanction_risk_aggregates.py.")
-    keep = [*COLS, *(SCORE_COLS if all(c in df for c in SCORE_COLS) else [])]
+    keep = [*COLS, *(SCORE_COLS if all(c in df for c in SCORE_COLS) else []), *(EXT_COLS if all(c in df for c in EXT_COLS) else [])]
     out = df[[key, *keep]].round(6).to_dict(orient="list")  # rounding keeps the daily series small
     return out
 
@@ -108,7 +109,7 @@ def main() -> None:
             .replace("__DATA__", json.dumps(monthly)).replace("__WEEKLY__", json.dumps(weekly)).replace("__DAILY__", json.dumps(daily))
             .replace("__AIGPR__", json.dumps(load_ai_gpr(a.ai_gpr)))
             .replace("__EVENTS__", json.dumps(events, ensure_ascii=False))
-            .replace("__META__", json.dumps({"scored": scored, "lambda": a.lambda_third, "score": "S_scale" in monthly})))
+            .replace("__META__", json.dumps({"scored": scored, "lambda": a.lambda_third, "score": "S_scale" in monthly, "ext": "S_ext_scale" in monthly})))
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(html, encoding="utf-8")
     print(f"Wrote {a.out} ({len(monthly['month'])} months{', weekly view enabled' if weekly else ''}{', daily view enabled' if daily else ''}{', bin-score index S' if 'S_scale' in monthly else ', no bin-score index (run grade_sanction_risk.py and the aggregates with --grades)'}; {scored} scored articles; {len(events)} key dates)")
