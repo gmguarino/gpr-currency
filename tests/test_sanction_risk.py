@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 import download_ai_gpr as gpr
+import grade_sanction_risk as gr
 import sanction_risk_aggregates as agg
 import sanction_risk_common as c
 import sanction_risk_label_sample as ls
@@ -249,3 +250,84 @@ def test_ai_gpr_extract_keeps_both_directions():
     out = gpr.extract(raw, "2010-01")
     assert out["month"].tolist() == ["2010-01", "2010-02"]
     assert out["us_to_china"].tolist() == [2.0, 3.0] and out["china_to_us"].tolist() == [5.0, 6.0]
+
+
+# --- bin-score index (step 2: the grader sees the extracted features, S = scale x sum of scores / all articles)
+
+def test_score_bin_boundaries():
+    assert [c.score_bin(x) for x in (0, 0.19, 0.2, 0.39, 0.4, 0.6, 0.79, 0.8, 1.0)] == [1, 1, 2, 2, 3, 4, 4, 5, 5]
+
+
+def test_grade_prompt_contains_the_features():
+    feats = {"sanctioner": "us", "target": "china", "threat": 3, "types": "financial_freeze;tech_export", "scope": "economy",
+             "tone": "alarmed", "future_reach": "economy", "third_country_lesson": False}
+    text = c.build_grade_messages(feats)[1]["content"]
+    for part in ("threat level", ": 3", "financial_freeze, tech_export", "alarmed", "third-country lesson: no", "0.8-1.0"):
+        assert part in text
+    assert "- link to China" not in text  # that feature line is only for lessons
+    lesson = c.build_grade_messages({**feats, "third_country_lesson": True, "china_link": "explicit", "transferability": "threatened"})[1]["content"]
+    assert "link to China (implicit, explicit): explicit" in lesson and "threatened" in lesson
+    assert "reason" not in c.build_grade_messages(feats, with_reason=False)[1]["content"].split("Reply as JSON")[1]
+    assert "measure types: none" in c.build_grade_messages({**feats, "types": float("nan")})[1]["content"]
+
+
+@pytest.mark.parametrize("bad", [{"score": 1.2}, {"score": -0.1}, {"score": "0.5"}, {"score": True}, {}, {"score": None}])
+def test_parse_grade_rejects(bad):
+    with pytest.raises((ValueError, KeyError, TypeError)):
+        gr.parse_grade(bad)
+
+
+def test_parse_grade_ok():
+    assert gr.parse_grade({"score": 0.73}) == 0.73 and gr.parse_grade({"score": 1}) == 1.0 and gr.parse_grade({"score": 0}) == 0.0
+
+
+def test_grade_one_with_mock(monkeypatch):
+    r0 = {"article_id": "1", "date": "2020-01-01", "threat": 3, "types": "tariff"}
+    monkeypatch.setattr(gr, "chat_json", lambda *a, **k: ({"score": 0.83, "reason": "freeze"}, {"usage": {}}, None))
+    r = gr.grade_one(r0, args())
+    assert r["score"] == 0.83 and r["bin"] == 5 and r["prompt"] == c.GRADE_PROMPT_VERSION
+    monkeypatch.setattr(gr, "chat_json", lambda *a, **k: ({"score": 3}, {"usage": {}}, None))
+    assert gr.grade_one(r0, args())["score"] is None
+    monkeypatch.setattr(gr, "chat_json", lambda *a, **k: (None, None, "boom"))
+    assert gr.grade_one(r0, args())["error"] == "boom"
+
+
+def test_to_grade_keeps_what_enters_the_index():
+    df = pd.DataFrame([row("a", "2020-01-05", 2), row("b", "2020-01-05", 0, target="none"), row("c", "2020-01-05", 1, target="third_country", lesson=True),
+                       row("d", "2020-01-05", 1, target="third_country"), row("e", "2020-01-05", 1, relevant=False)])
+    assert sorted(gr.to_grade(df)["article_id"]) == ["a", "c"]
+
+
+def graded(rows, totals, grades, base=(2020, 2020)):
+    d = agg.prepare(pd.DataFrame(rows), grades=pd.Series(grades))
+    d["month"] = d["date"].str[:7]
+    t = pd.Series(totals, name="articles_total")
+    scale = agg.score_scale(agg.aggregate(d, "month", t), base)
+    return agg.aggregate(d, "month", t, scale=scale), scale
+
+
+def test_score_index_is_scaled_mean_of_scores():
+    rows = [row("a", "2020-01-05", 3, "financial_freeze"), row("b", "2020-01-09", 2, "tariff"), row("c", "2020-02-02", 2, "tech_export")]
+    m, scale = graded(rows, {"2020-01": 100, "2020-02": 200}, {"a": 0.9, "b": 0.5, "c": 0.4})
+    assert m["sum_score"].tolist() == pytest.approx([1.4, 0.4])
+    raw = m["sum_score"] / m["articles_total"]
+    assert scale == pytest.approx(100 / raw.mean())  # the base-period mean of S is 100
+    assert m["S"].mean() == pytest.approx(100) and m["S"].iloc[0] == pytest.approx(scale * 1.4 / 100)
+    assert m["S_nt"].iloc[0] == pytest.approx(scale * 0.9 / 100)  # the tariff-only article scores 0
+    assert m["S_fin"].tolist() == pytest.approx([scale * 0.9 / 100, 0])  # only the financial article
+
+
+def test_ungraded_relevant_article_counts_zero_and_windows_add_up():
+    rows = [row("a", "2020-01-05", 3, "financial_freeze"), row("b", "2020-02-05", 2, "tech_export")]
+    m, scale = graded(rows, {"2020-01": 100, "2020-02": 100}, {"a": 0.8})
+    assert m["sum_score"].tolist() == pytest.approx([0.8, 0.0])
+    # rolling windows are ratios of window sums: two months together = (sum of sums) / (sum of articles)
+    assert scale * m["sum_score"].sum() / m["articles_total"].sum() == pytest.approx(m["S"].mean())
+
+
+def test_evaluate_grades(capsys):
+    both = pd.DataFrame({"article_id": list("abcd"), "score_bin": ["1", "2", "3", "5"]})
+    grades = pd.DataFrame({"article_id": list("abcd"), "score": [0.1, 0.3, 0.7, 0.95]})
+    ls.evaluate_grades(both, grades)
+    out = capsys.readouterr().out
+    assert "n=4" in out and "accuracy 0.750" in out and "within one bin 1.000" in out

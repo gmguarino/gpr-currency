@@ -1,5 +1,7 @@
 # Why P is exponential, and what κ means
 
+> κ belongs to the P × I index. The default dashboard metric, the bin-score index S, has no κ: see "A simpler alternative" in [`sanction_risk_method.md`](sanction_risk_method.md).
+
 Background to the probability term of R^US (see [`sanction_risk_method.md`](sanction_risk_method.md)):
 
 ```

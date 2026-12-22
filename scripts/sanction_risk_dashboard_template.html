@@ -118,14 +118,14 @@
       <span class="lbl">Aggregation</span>
       <div class="seg" id="gran" role="group" aria-label="Aggregation"></div>
     </span>
-    <span class="lbl" title="P = 1 - exp(-kappa Fc), Fc = tone-weighted F">&kappa; (probability scale)</span>
-    <div class="seg" id="kappa" role="group" aria-label="kappa"></div>
-    <span class="lbl" title="Weight of articles that draw a lesson from sanctions on a third country">&lambda; (third-country lessons)</span>
-    <div class="seg" id="lambda" role="group" aria-label="lambda"></div>
+    <span class="lbl legacy" title="P = 1 - exp(-kappa Fc), Fc = tone-weighted F">&kappa; (probability scale)</span>
+    <div class="seg legacy" id="kappa" role="group" aria-label="kappa"></div>
+    <span class="lbl legacy" title="Weight of articles that draw a lesson from sanctions on a third country">&lambda; (third-country lessons)</span>
+    <div class="seg legacy" id="lambda" role="group" aria-label="lambda"></div>
     <span class="lbl" title="Include articles about tariffs and trade-remedy duties (articles whose only measure is a tariff, and the tariff type in the severity)">Tariffs</span>
     <div class="seg" id="tariff" role="group" aria-label="tariffs"></div>
-    <span class="lbl" title="Weight each article's threat in the exponent by its tone and by how widely the measure could spread across China (grid in sanction_risk_common.py). Off = plain F, as in the earlier index">Tone factor</span>
-    <div class="seg" id="tone" role="group" aria-label="tone factor"></div>
+    <span class="lbl legacy" title="Weight each article's threat in the exponent by its tone and by how widely the measure could spread across China (grid in sanction_risk_common.py). Off = plain F, as in the earlier index">Tone factor</span>
+    <div class="seg legacy" id="tone" role="group" aria-label="tone factor"></div>
     <span class="filters-g" style="display:contents" id="cmp-g">
       <span class="lbl" title="AI-GPR of Iacoviello and Tong for the US-China pair (US newspapers), monthly">Compare with AI-GPR</span>
       <div class="seg" id="cmp" role="group" aria-label="Compare with AI-GPR"></div>
@@ -231,7 +231,8 @@ function labelYear(p) {
 const nf = new Intl.NumberFormat('en');
 const sum = (a, i, j) => { let s = 0; for (let k = i; k < j; k++) s += a[k]; return s; };
 
-const state = { range: 'all', metric: 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all', tariff: false, tone: true, cmp: AIGPR ? 'us' : 'off' };
+const HAS_S = !!META.score;  // bin-score index S (step 2) available
+const state = { range: 'all', metric: HAS_S ? 'S' : 'R', gran: 'month', kappa: 1, lambda: META.lambda, ev: 'all', tariff: false, tone: true, cmp: AIGPR ? 'us' : 'off' };
 const COR_WIN = 12;  // months in the rolling correlation
 // the *_nt columns are the same sums without tariffs (tariff-only articles dropped, the tariff type ignored in the severity)
 const NT = () => state.tariff ? '' : '_nt';
@@ -261,10 +262,21 @@ function agg(i, j) {
     const Fc = state.tone && tot > 0 ? t(c) / tot : F, P = 1 - Math.exp(-state.kappa * Fc);
     r['tau' + sfx] = tau; r['F' + sfx] = F; r['Fc' + sfx] = Fc; r['I' + sfx] = I; r['P' + sfx] = P; r['R' + sfx] = I == null ? 0 : P * I;  // no threat: P = 0, so R = 0
   }
+  if (HAS_S) {  // bin-score index: scale x sum of article scores / all articles (no kappa, lambda or grid)
+    const sc = D.S_scale[0];
+    r.S = tot > 0 ? sc * sum(D['sum_score' + NT()], i, j) / tot : 0;
+    r.Sf = tot > 0 ? sc * sum(D.sum_score_fin, i, j) / tot : 0;
+  }
   return r;
 }
 const METRICS = {
-  R: { name: 'R^US', desc: 'R = P x I: the perceived probability of being sanctioned times the perceived severity of the measures, shown x1000. P = 1 - exp(-κFc), Fc = threat-weighted share of the month\'s articles about US or allied measures against China, each article weighted by its tone and by how widely the measure could spread across China (Tone factor control); I = their average severity (financial freeze 1.0 ... individual sanctions 0.1, times scope).',
+  ...(HAS_S ? {
+    S: { name: 'R^US score', desc: 'Sanction-risk score of the month: each relevant article is graded from 0 to 1 by a model that reads its extracted features (threat level, type of measure, scope, tone, future reach, lesson link) against a five-bin scale (0-0.2 ... 0.8-1.0); the index is the sum of these scores divided by all articles published, scaled so that its mean over 2010-2019 is 100 (the construction of the AI-GPR). No κ, λ or weights.',
+         val: i => agg(i, i + 1).S, roll: i => agg(i - W + 1, i + 1).S, fmt: v => v.toFixed(1), tick: v => v },
+    Sf: { name: 'Financial score', desc: 'The same score restricted to articles describing financial measures (reserve or asset freezes, SWIFT cut-off, blocking sanctions on banks), on the same scale.',
+         val: i => agg(i, i + 1).Sf, roll: i => agg(i - W + 1, i + 1).Sf, fmt: v => v.toFixed(1), tick: v => v },
+  } : {}),
+  R: { name: HAS_S ? 'R^US (P x I)' : 'R^US', desc: 'R = P x I: the perceived probability of being sanctioned times the perceived severity of the measures, shown x1000. P = 1 - exp(-κFc), Fc = threat-weighted share of the month\'s articles about US or allied measures against China, each article weighted by its tone and by how widely the measure could spread across China (Tone factor control); I = their average severity (financial freeze 1.0 ... individual sanctions 0.1, times scope).',
        val: i => agg(i, i + 1).R * 1000, roll: i => agg(i - W + 1, i + 1).R * 1000, fmt: v => v.toFixed(2), tick: v => v },
   Rf: { name: 'Financial R', desc: 'The same index restricted to financial measures (reserve or asset freezes, SWIFT cut-off, blocking sanctions on banks), x1000. This is the sub-index to compare with a model\'s freeze probability.',
        val: i => agg(i, i + 1).Rf * 1000, roll: i => agg(i - W + 1, i + 1).Rf * 1000, fmt: v => v.toFixed(2), tick: v => v },
@@ -528,19 +540,29 @@ function zScores(vals, win) {
     return sd > 1e-9 ? (v - mean) / sd : 0;
   });
 }
+const legacyMetric = () => ['R', 'Rf', 'P', 'I'].includes(state.metric);  // metrics that use kappa, lambda and the tone factor
+function updateControls() {  // kappa, lambda and the tone factor only act on the P x I metrics
+  document.querySelectorAll('.legacy').forEach(e => { e.style.display = legacyMetric() ? '' : 'none'; });
+}
 function renderAll() {
   const a = i0(), months = D.p.slice(a), M = METRICS[state.metric], r = agg(a, N);
   document.getElementById('sub').textContent =
-    `${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} · ${nf.format(r.tot)} articles · ${NAMES[UNIT][2]} view · κ = ${state.kappa}, λ = ${state.lambda}`;
+    `${fmtPeriod(months[0])} – ${fmtPeriod(months[months.length - 1])} · ${nf.format(r.tot)} articles · ${NAMES[UNIT][2]} view${legacyMetric() ? ` · κ = ${state.kappa}, λ = ${state.lambda}` : ''}`;
+  updateControls();
   let pk = a, pkv = -1;
-  for (let i = a; i < N; i++) { const v = METRICS.R.val(i); if (v > pkv) { pkv = v; pk = i; } }
+  for (let i = a; i < N; i++) { const v = M.val(i); if (v > pkv) { pkv = v; pk = i; } }
   const kp = document.getElementById('kpis'); kp.replaceChildren();
   [
-    { cls: 'hero', k: 'R^US (x1000), selected range', v: (r.R * 1000).toFixed(2), n: 'Perceived probability x severity, from the range totals' },
-    { k: 'Financial R (x1000)', v: (r.Rf * 1000).toFixed(2), n: 'Freezes, SWIFT, blocking sanctions only' },
+    ...(HAS_S ? [
+      { cls: 'hero', k: 'R^US score, selected range', v: r.S.toFixed(1), n: 'Mean 2010-2019 = 100, from the range totals' },
+      { k: 'Financial score', v: r.Sf.toFixed(1), n: 'Freezes, SWIFT, blocking sanctions only' },
+    ] : [
+      { cls: 'hero', k: 'R^US (x1000), selected range', v: (r.R * 1000).toFixed(2), n: 'Perceived probability x severity, from the range totals' },
+      { k: 'Financial R (x1000)', v: (r.Rf * 1000).toFixed(2), n: 'Freezes, SWIFT, blocking sanctions only' },
+    ]),
     { k: 'Relevant articles', v: nf.format(sum(D['n_relevant' + NT()], a, N)), n: `of ${nf.format(r.tot)} published` },
     { k: 'Threat 3 articles', v: nf.format(sum(D['n_threat3' + NT()], a, N)), n: 'Measures announced, in force or imminent' },
-    { k: 'Peak ' + UNIT, v: fmtPeriod(D.p[pk]), n: 'R = ' + pkv.toFixed(2) + ' (x1000)' },
+    { k: 'Peak ' + UNIT, v: fmtPeriod(D.p[pk]), n: M.name + ' = ' + M.fmt(pkv) + (state.metric === 'R' ? ' (x1000)' : '') },
   ].forEach(t => {
     const d = h('div', { className: 'tile ' + (t.cls || '') });
     d.append(h('div', { className: 'k' }, t.k), h('div', { className: 'v' }, t.v), h('div', { className: 'n' }, t.n));
@@ -562,7 +584,8 @@ function renderAll() {
   const cols = [[NAMES[UNIT][1], i => fmtPeriod(D.p[i])], ['Articles', i => nf.format(D.articles_total[i])],
     ['Relevant', i => nf.format(D['n_relevant' + NT()][i])], ['Threat 1', i => D['n_threat1' + NT()][i]], ['Threat 2', i => D['n_threat2' + NT()][i]], ['Threat 3', i => D['n_threat3' + NT()][i]],
     ['P', i => (agg(i, i + 1).P * 100).toFixed(2) + '%'], ['I', i => { const v = agg(i, i + 1).I; return v == null ? '–' : v.toFixed(2); }],
-    ['R x1000', i => (agg(i, i + 1).R * 1000).toFixed(2)], ['Financial R x1000', i => (agg(i, i + 1).Rf * 1000).toFixed(2)]];
+    ['R x1000', i => (agg(i, i + 1).R * 1000).toFixed(2)], ['Financial R x1000', i => (agg(i, i + 1).Rf * 1000).toFixed(2)],
+    ...(HAS_S ? [['Score', i => agg(i, i + 1).S.toFixed(1)], ['Financial score', i => agg(i, i + 1).Sf.toFixed(1)]] : [])];
   document.getElementById('tbl-sum').textContent = 'Table view of the selected range' + (N - a > TABLE_MAX ? ` (latest ${TABLE_MAX} ${UNIT}s)` : '');
   const tbl = document.getElementById('tbl'); tbl.replaceChildren();
   const thead = h('thead'), hr = h('tr'); cols.forEach(c => hr.appendChild(h('th', {}, c[0]))); thead.appendChild(hr);
@@ -682,6 +705,7 @@ function csvData() {
     ...[0, 1, 2, 3].map(k => [`threat_${k}_articles`, i => D[`n_threat${k}` + NT()][i]]),
     ...[['F', 'F'], ['Fc', 'Fc'], ['P', 'P'], ['I', 'I'], ['F_fin', 'Ff'], ['Fc_fin', 'Fcf'], ['P_fin', 'Pf'], ['I_fin', 'If']].map(([name, key]) => [name, i => num(agg(i, i + 1)[key], 8)]),
     ['R_x1000', i => num(agg(i, i + 1).R * 1000)], ['R_fin_x1000', i => num(agg(i, i + 1).Rf * 1000)]];
+  if (HAS_S) cols.push(['S', i => num(agg(i, i + 1).S)], ['S_fin', i => num(agg(i, i + 1).Sf)], ['sum_score', i => num(D['sum_score' + NT()][i], 4)], ['S_scale', () => num(D.S_scale[0], 4)]);
   if (AIGPR) {  // monthly values, repeated over the weeks or days of the month
     const at = new Map(AIGPR.month.map((m, i) => [m, i]));
     for (const [name, key] of [['ai_gpr_us_to_china', 'us_to_china'], ['ai_gpr_china_to_us', 'china_to_us']]) cols.push([name, i => at.has(D.p[i].slice(0, 7)) ? AIGPR[key][at.get(D.p[i].slice(0, 7))] : '']);
@@ -726,7 +750,7 @@ function buildControls() {
   else document.getElementById('cmp-g').style.display = 'none';
   document.getElementById('download').onclick = download;
   document.getElementById('note').innerHTML =
-    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. κ and λ are recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in selected windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days. AI-GPR: Iacoviello, M. and J. Tong (2026), “The AI-GPR Index: Measuring Geopolitical Risk using Artificial Intelligence”, <a href="https://www.matteoiacoviello.com/ai_gpr.html">matteoiacoviello.com/ai_gpr.html</a> (CC BY); it measures geopolitical risk between the two countries in US newspapers, not sanction risk as People's Daily conveys it, and the arrow goes from initiator to respondent.`;
+    `Source: People's Daily (人民日报) via Papersnake/people_daily_news. Stage 1 keeps the articles that mention a sanctioner (the USA, the EU or the West) and a sanction keyword (<code>docs/sanction_risk_keywords.csv</code>); a Qwen model then classifies, for each of the ${nf.format(META.scored)} articles scored so far, whether it describes US or allied measures against China, the threat level (0-3), the type of measure and its scope. Severity weights come from the type of measure, never from the article's own judgement of harm, and are applied here and in <code>scripts/sanction_risk_common.py</code>; Chinese counter-sanctions are excluded. Articles never sent to the model count as not relevant. The R^US score (default) grades each relevant article from 0 to 1 on a five-bin scale from its extracted features (<code>scripts/grade_sanction_risk.py</code>, rubric in <code>scripts/sanction_risk_common.py</code>) and divides the sum by all articles, scaled to a 2010-2019 mean of 100, as the AI-GPR does; the P x I metrics use κ, λ and the tone factor, recomputed in the browser; the scope multiplier is fixed by the aggregation step. Model classifications are estimates, not ground truth. Key dates come from <code>docs/US–China relations key dates (2017–2025).md</code> (dated events in selected windows, so absence of a marker does not mean nothing happened; rows marked unverified were not checked against a source). Weekly periods start on Monday. In the daily view most days have no relevant article, so read the 30-day average; the shading then tests that average, and the table lists only the latest ${TABLE_MAX} days. AI-GPR: Iacoviello, M. and J. Tong (2026), “The AI-GPR Index: Measuring Geopolitical Risk using Artificial Intelligence”, <a href="https://www.matteoiacoviello.com/ai_gpr.html">matteoiacoviello.com/ai_gpr.html</a> (CC BY); it measures geopolitical risk between the two countries in US newspapers, not sanction risk as People's Daily conveys it, and the arrow goes from initiator to respondent.`;
 }
 setGran('month');
 buildControls();
