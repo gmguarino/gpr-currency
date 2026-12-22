@@ -194,19 +194,19 @@ Where each list is used:
 
 | Pattern | English | Defined in |
 |---|---|---|
-| `欧盟\|欧洲联盟` | European Union | `sanction_risk_common.py:73` |
-| `欧洲议会` | European Parliament | `sanction_risk_common.py:74` |
-| `欧委会\|欧盟委员会` | European Commission | `sanction_risk_common.py:75` |
-| `布鲁塞尔` | Brussels (metonym for the EU) | `sanction_risk_common.py:76` |
+| `欧盟\|欧洲联盟` | European Union | `sanction_risk_common.py:123` |
+| `欧洲议会` | European Parliament | `sanction_risk_common.py:124` |
+| `欧委会\|欧盟委员会` | European Commission | `sanction_risk_common.py:125` |
+| `布鲁塞尔` | Brussels (metonym for the EU) | `sanction_risk_common.py:126` |
 
 #### `west` (4)
 
 | Pattern | English | Defined in |
 |---|---|---|
-| `西方(?:国家\|世界\|各国\|国\|媒体\|列强\|政客\|政府\|势力\|阵营\|社会\|七国\|盟友\|大国\|舆论\|制裁\|反华\|企业\|公司\|银行\|金融)` | the West (Western countries / bloc / media / governments / sanctions / firms) | `sanction_risk_common.py:80` |
-| `欧美\|美欧` | Europe and America / the Euro-American bloc | `sanction_risk_common.py:81` |
-| `七国集团\|G7` | G7 | `sanction_risk_common.py:82` |
-| `北约\|北大西洋公约组织` | NATO | `sanction_risk_common.py:83` |
+| `西方(?:国家\|世界\|各国\|国\|媒体\|列强\|政客\|政府\|势力\|阵营\|社会\|七国\|盟友\|大国\|舆论\|制裁\|反华\|企业\|公司\|银行\|金融)` | the West (Western countries / bloc / media / governments / sanctions / firms) | `sanction_risk_common.py:130` |
+| `欧美\|美欧` | Europe and America / the Euro-American bloc | `sanction_risk_common.py:131` |
+| `七国集团\|G7` | G7 | `sanction_risk_common.py:132` |
+| `北约\|北大西洋公约组织` | NATO | `sanction_risk_common.py:133` |
 
 ### Sanction keywords
 
@@ -214,11 +214,11 @@ All keywords of the GPR categories `sanctions_trade` and `financial` (section 2,
 
 | Pattern | English | Defined in |
 |---|---|---|
-| `冻结.{0,10}(?:储备\|资产\|资金\|账户)\|(?:储备\|资产\|资金\|账户).{0,6}冻结` | freeze of reserves / assets / accounts | `sanction_risk_common.py:89` |
-| `SWIFT\|环球银行金融电信协会` | SWIFT | `sanction_risk_common.py:90` |
-| `次级制裁\|二级制裁` | secondary sanctions | `sanction_risk_common.py:91` |
-| `经济胁迫\|经济制裁` | economic coercion / economic sanctions | `sanction_risk_common.py:92` |
-| `摘牌` | delisting (of Chinese firms from US exchanges) | `sanction_risk_common.py:93` |
-| `投资限制\|投资审查\|外国投资委员会\|CFIUS` | investment restrictions / screening / CFIUS | `sanction_risk_common.py:94` |
-| `限制清单\|管制清单\|未经核实清单\|军事最终用户` | restricted-party lists (incl. Unverified List, military end-user list) | `sanction_risk_common.py:95` |
-| `关税(?:战\|升级)\|加征\|惩罚性` | tariff war / additional (punitive) duties | `sanction_risk_common.py:96` |
+| `冻结.{0,10}(?:储备\|资产\|资金\|账户)\|(?:储备\|资产\|资金\|账户).{0,6}冻结` | freeze of reserves / assets / accounts | `sanction_risk_common.py:139` |
+| `SWIFT\|环球银行金融电信协会` | SWIFT | `sanction_risk_common.py:140` |
+| `次级制裁\|二级制裁` | secondary sanctions | `sanction_risk_common.py:141` |
+| `经济胁迫\|经济制裁` | economic coercion / economic sanctions | `sanction_risk_common.py:142` |
+| `摘牌` | delisting (of Chinese firms from US exchanges) | `sanction_risk_common.py:143` |
+| `投资限制\|投资审查\|外国投资委员会\|CFIUS` | investment restrictions / screening / CFIUS | `sanction_risk_common.py:144` |
+| `限制清单\|管制清单\|未经核实清单\|军事最终用户` | restricted-party lists (incl. Unverified List, military end-user list) | `sanction_risk_common.py:145` |
+| `关税(?:战\|升级)\|加征\|惩罚性` | tariff war / additional (punitive) duties | `sanction_risk_common.py:146` |

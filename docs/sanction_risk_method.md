@@ -160,6 +160,33 @@ It is meant for comparison with an economic model's probability of a reserve fre
 
 **Tariffs excluded.** Drop the articles whose only measure type is a tariff from all the sums. In articles that list a tariff and something else, take w_a over the other types. D_t does not change.
 
+## A simpler alternative: the bin-score index S
+
+The P × I index above needs several coefficients (κ, λ, the tone and lesson grids, the type weights and the scope multipliers) that are hard to calibrate. The **bin-score index S** is the default on the dashboard and follows the construction of Iacoviello and Tong's AI-GPR instead: a model grades each article on a 0 to 1 scale split into five bins, and the index is the aggregate of the grades, normalised by the number of articles. It reuses step 2 above (the features of every article are already extracted) and adds a second model call.
+
+**Grading (`scripts/grade_sanction_risk.py`).** For each relevant article (about 930) the grader receives the extracted features, not the text: threat level, measure types, scope, tone, future reach, and for third-country lessons the link to China and the transferability. It places the article in one of five bins with the rubric in `GRADE_RUBRIC` (`scripts/sanction_risk_common.py`) and returns a score s_a in [0, 1], using the lower or upper part of the bin as the tone and the reach suggest:
+
+| bin | score | what the features describe |
+|---|---|---|
+| 1 | 0.0 – 0.2 | retrospective mention, sanctions on others with no implication for China, no concrete measure |
+| 2 | 0.2 – 0.4 | generic condemnation of sanctions in principle (threat 1); lesson with only an implicit link and no transferability; only low-weight measures on a single firm |
+| 3 | 0.4 – 0.6 | explicit threat, bill or investigation against China (threat 2) of limited reach; a new low-weight measure (tariff, individual sanctions) taking effect; lesson saying a similar measure could be applied to China |
+| 4 | 0.6 – 0.8 | new measure on a sector (export controls, investment bans) or a threatened financial measure; warning tone; lesson with a similar measure already threatened against China |
+| 5 | 0.8 – 1.0 | new or imminent financial freeze, bank blocking or economy-wide measure; alarmed tone and economy-wide reach |
+
+Articles that are not relevant score 0 and are never sent to the grader. The wording of the rubric is the only place where the weighting lives: there are no κ, λ, grids, type weights or scope multipliers. To change it, edit the rubric, bump `GRADE_PROMPT_VERSION` and rerun the grader (minutes; the extraction does not need redoing).
+
+**Index.** With D_t = all articles of the period and s_a = 0 for articles that are not relevant or not graded:
+
+```
+S_t = scale × Σ s_a / D_t
+scale = 100 / mean over the base period (2010–2019) of the monthly  Σ s_a / D_t
+```
+
+so the monthly S averages 100 over 2010–2019 (the AI-GPR scales to a mean of 100 over 1985–2019; our data start in 2010). The same scale is used for months, weeks and days. Rolling averages add the Σ s_a and the D over the window before dividing, as for R. `S_fin` counts only articles with a financial type (freeze or bank blocking); without tariffs, articles whose only type is a tariff score 0. The AI-GPR documents the normalisation ("aggregates LLM-assigned scores across all articles on each date, normalized by total article count"); its paper gives the exact formula, which was not checked here, so S is the same construction as described on the AI-GPR page.
+
+Commands: `grade_sanction_risk.py`, then `sanction_risk_aggregates.py --grades …`, then the dashboard (see the README).
+
 ## A worked example
 
 A month with D = 1,000 articles, of which three enter the index, with λ = 0.5 and κ = 1.

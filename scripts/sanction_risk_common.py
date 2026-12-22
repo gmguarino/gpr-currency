@@ -10,6 +10,11 @@ Indicator (per month, week or day t; D_t = all articles, S_t = relevant articles
   P_t    = 1 - exp(-kappa Fc_t)        R_t = P_t x I_t
   R^fin_t: the same restricted to financial measures (financial_freeze, financial_blocking).
 
+Bin-score index (step 2, simpler alternative to the P x I above; after Iacoviello-Tong's AI-GPR): a second model call reads the
+features extracted by step 1 and assigns each relevant article a score s_a in [0, 1] using five bins (rubric below);
+  S_t = scale x sum s_a / |D_t|   (scale: mean of the monthly S over a base period = 100). No kappa, lambda or grids.
+Scoring: scripts/grade_sanction_risk.py; aggregation: scripts/sanction_risk_aggregates.py.
+
 The model only classifies the measures an article describes (this module's prompt); it never grades the harm.
 No parameter of any currency model enters the index. Weights and the threat mapping live here, in code.
 Aggregation: scripts/sanction_risk_aggregates.py. Scoring: scripts/score_sanction_risk.py.
@@ -244,4 +249,79 @@ def build_messages(title: str, text: str, with_reason: bool = True) -> list[dict
     return [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": _PROMPT.format(reply=reply, title=title, text=text)},
+    ]
+
+
+# ----------------------------------------------------------------------------------------------
+# Step 2: five-bin grade of the extracted features (AI-GPR style). The grader sees the feature values only, not the text.
+# Bump GRADE_PROMPT_VERSION whenever GRADE_SYSTEM / GRADE_RUBRIC / SCHEMA_GRADE change, then move the old
+# sanction_risk_grades.* aside and rerun grade_sanction_risk.py (step 1 does not need rescoring).
+
+GRADE_PROMPT_VERSION = "srus-grade-v1"
+GRADE_BINS = [(0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.0)]
+
+GRADE_SYSTEM = (
+    "You assess how strongly a People's Daily article conveys that China is exposed to sanctions or similar coercive "
+    "measures imposed by the United States or its allies. You are given the features already extracted from the "
+    "article, not the article itself, and you grade them on a scale from 0.0 to 1.0."
+)
+
+GRADE_RUBRIC = """Assign a sanction-risk score from 0.0 to 1.0 from the features below, based only on what they state. Sanction-risk means the threat, announcement or escalation of sanctions or similar coercive measures (asset freezes, SWIFT or bank blocking, export controls, investment bans, tariffs, individual sanctions) by the United States or its allies on China or the China camp, and, for third-country lessons, how directly a measure on another country points at China.
+
+Scale:
+0.0-0.2: retrospective mention, or sanctions on others with no implication for China (threat 0), or a mention with no concrete measure.
+0.2-0.4: generic condemnation of sanctions or long-arm jurisdiction in principle (threat 1); or a third-country lesson with only an implicit link to China and no transferability; or only low-weight measures (individual sanctions, other) on a single firm.
+0.4-0.6: an explicit threat, bill, proposal or investigation against China (threat 2) of limited reach (a firm or a sector); or a new low-weight measure (tariffs, individual sanctions) taking effect; or a third-country lesson that explicitly says a similar measure could be applied to China.
+0.6-0.8: a new measure taking effect on a sector (export controls, investment bans) or a threatened financial measure (freeze, bank blocking); a warning tone; or a third-country lesson with an explicit link and a similar measure already prepared or threatened against China.
+0.8-1.0: a new or imminent financial freeze, bank blocking or economy-wide measure against China; an alarmed tone and a reach across the whole Chinese economy; or a third-country lesson where the same measure is explicitly threatened against China.
+
+Within a bin, use the upper part when the tone is warning or alarmed and the future reach is wide (economy), and the lower part when the tone is dismissive or the reach is narrow (firm). A dismissive tone (the measures are brushed off as futile) does not move an article out of its bin by itself; it only lowers the score within it.
+
+Features:
+{features}
+
+Reply as JSON with "score" (a number from 0.0 to 1.0, two decimals){reason}."""
+
+SCHEMA_GRADE = {
+    "type": "object",
+    "properties": {"score": {"type": "number", "minimum": 0, "maximum": 1}, "reason": {"type": "string"}},
+    "required": ["score", "reason"],
+}
+SCHEMA_GRADE_SCORE_ONLY = {"type": "object", "properties": {"score": {"type": "number", "minimum": 0, "maximum": 1}}, "required": ["score"]}
+
+
+def score_bin(score: float) -> int:
+    """Bin 1-5 of a score in [0, 1] (0.0-0.2 -> 1, ..., 0.8-1.0 -> 5; a score on a boundary goes to the upper bin, 1.0 to bin 5)."""
+    return min(int(score * 5 + 1e-9) + 1, 5)
+
+
+def grade_features(row: dict) -> str:
+    """The step-1 features of one article as the text block of the grading prompt."""
+    types = row.get("types")
+    if isinstance(types, str):
+        types = [t for t in types.split(";") if t]
+    elif not isinstance(types, (list, tuple)):
+        types = []  # missing (NaN)
+    lines = [
+        f"- sanctioner: {row.get('sanctioner')}",
+        f"- target: {row.get('target')}",
+        f"- threat level (0 none/retrospective, 1 generic condemnation, 2 explicit threat or proposal, 3 new or imminent measure): {row.get('threat')}",
+        f"- measure types: {', '.join(types) if types else 'none'}",
+        f"- scope of the measure (firm, sector, economy): {row.get('scope')}",
+        f"- tone towards the risk (dismissive, neutral, warning, alarmed): {row.get('tone')}",
+        f"- future reach if it escalates (firm, sector, economy): {row.get('future_reach')}",
+        f"- third-country lesson: {'yes' if row.get('third_country_lesson') in (True, 'True', 'true') else 'no'}",
+    ]
+    if row.get("third_country_lesson") in (True, "True", "true"):
+        lines += [f"- link to China (implicit, explicit): {row.get('china_link')}",
+                  f"- transferability to China (none, possible, threatened): {row.get('transferability')}"]
+    return "\n".join(lines)
+
+
+def build_grade_messages(row: dict, with_reason: bool = True) -> list[dict]:
+    """Chat messages asking for the five-bin sanction-risk score of one article's features."""
+    reason = ' and "reason" (at most 20 words, in English)' if with_reason else ""
+    return [
+        {"role": "system", "content": GRADE_SYSTEM},
+        {"role": "user", "content": GRADE_RUBRIC.format(features=grade_features(row), reason=reason)},
     ]

@@ -16,7 +16,13 @@ Window-additive columns are written (n_relevant, n_threat0..3, sum_tau_*, sum_ta
 averages stay exact (ratio of window sums). The *_direct / *_lesson split lets you change lambda from the CSV:
 sum_tau = sum_tau_direct + lambda x sum_tau_lesson (same for the other sums). Weeks start on Monday. Daily rows are very sparse (most days have no relevant article): use the dashboard's 30-day average.
 
+Bin-score index (with --grades, the output of grade_sanction_risk.py): every relevant article has a score s in [0, 1] (0 when not graded),
+  S = S_scale x sum s / |D|, S_scale = 100 / mean of the monthly sum s / |D| over the base period (--base, default 2010-2019).
+The additive sum_score, sum_score_nt (tariff-only articles score 0) and sum_score_fin (articles with a financial type) are written
+too, with the constant S_scale, so the dashboard recomputes S over any window. No kappa, lambda or grid enters S.
+
 Usage: uv run python scripts/sanction_risk_aggregates.py [--kappa 1] [--lambda-third 0.5] [--no-scope] [--no-tone]
+                                                          [--grades data/processed/sanction_risk_grades.csv] [--base 2010 2019]
 """
 
 import argparse
@@ -33,11 +39,13 @@ SUMS = ["sum_tau", "sum_tau_v", "sum_tau_fin", "sum_tau_v_fin", "sum_tau_nt", "s
         "sum_tau_c", "sum_tau_c_fin", "sum_tau_c_nt"]
 
 
-def prepare(df: pd.DataFrame, use_scope: bool = True, use_tone: bool = True) -> pd.DataFrame:
+def prepare(df: pd.DataFrame, use_scope: bool = True, use_tone: bool = True, grades: pd.Series | None = None) -> pd.DataFrame:
     """Keep the articles that enter R^US and add their tau, tau*v, tau*c and financial counterparts (lambda not applied).
 
     Third-country lessons carry tau x m (lesson grid), so the dashboard's lambda stays a global scale. Results scored before
     srus-v2 have no tone / link columns: c and m are then 1 (the old index).
+    ``grades`` (score indexed by article_id) adds the bin scores ``score``, ``score_nt`` and ``score_fin``; a relevant article
+    without a grade scores 0.
     """
     d = df.copy()
     d["types"] = d["types"].fillna("").apply(lambda s: [t for t in str(s).split(";") if t])
@@ -62,11 +70,27 @@ def prepare(df: pd.DataFrame, use_scope: bool = True, use_tone: bool = True) -> 
     d["tau_nt"] = np.where(d["tariff_only"], 0.0, d["tau"])
     d["tau_v_nt"] = d["tau_nt"] * vn
     d["tau_c"], d["tau_c_fin"], d["tau_c_nt"] = d["tau"] * c, d["tau_fin"] * c, d["tau_nt"] * c
+    if grades is not None:
+        d["score"] = d["article_id"].map(grades).fillna(0.0)
+        d["score_nt"] = np.where(d["tariff_only"], 0.0, d["score"])
+        d["score_fin"] = np.where(np.array(vf) > 0, d["score"], 0.0)
     return d
 
 
-def aggregate(d: pd.DataFrame, key: str, totals: pd.Series, kappa: float = 1.0, lam: float = 0.5) -> pd.DataFrame:
-    """Per-period sums and ratios. ``d`` comes from ``prepare``; ``totals`` is articles_total indexed by period."""
+def score_scale(monthly: pd.DataFrame, base: tuple[int, int]) -> float:
+    """100 / mean over the base years of the monthly sum_score / articles_total (the S of the base period averages 100)."""
+    s = monthly["sum_score"] / monthly["articles_total"].where(monthly["articles_total"] > 0)
+    years = pd.Series(s.index.str[:4].astype(int), index=s.index)
+    m = s[(years >= base[0]) & (years <= base[1])].mean()
+    if not m or m != m:
+        raise SystemExit(f"No graded score in the base period {base[0]}-{base[1]}: cannot scale S.")
+    return 100.0 / m
+
+
+def aggregate(d: pd.DataFrame, key: str, totals: pd.Series, kappa: float = 1.0, lam: float = 0.5, scale: float | None = None) -> pd.DataFrame:
+    """Per-period sums and ratios. ``d`` comes from ``prepare``; ``totals`` is articles_total indexed by period.
+
+    ``scale`` (S_scale from ``score_scale``) turns the bin-score sums into the index S; without it only the sums are written."""
     out = pd.DataFrame(index=totals.index)
     out.index.name = key
     out["articles_total"] = totals
@@ -83,6 +107,9 @@ def aggregate(d: pd.DataFrame, key: str, totals: pd.Series, kappa: float = 1.0, 
                            ("sum_tau_nt", "tau_nt"), ("sum_tau_v_nt", "tau_v_nt"),
                            ("sum_tau_c", "tau_c"), ("sum_tau_c_fin", "tau_c_fin"), ("sum_tau_c_nt", "tau_c_nt")):
             out[f"{name}_{part}"] = g[col].sum()
+    if "score" in d:  # bin-score sums (no direct / lesson split: there is no lambda)
+        for name, col in (("sum_score", "score"), ("sum_score_nt", "score_nt"), ("sum_score_fin", "score_fin")):
+            out[name] = d.groupby(key)[col].sum()
     out = out.fillna(0)
     for s in SUMS:
         out[s] = out[f"{s}_direct"] + lam * out[f"{s}_lesson"]
@@ -93,6 +120,11 @@ def aggregate(d: pd.DataFrame, key: str, totals: pd.Series, kappa: float = 1.0, 
         fc = (out[f"sum_tau_c{suffix}"] / out["articles_total"].where(out["articles_total"] > 0)).fillna(0)  # tone-weighted F
         p = 1 - np.exp(-kappa * fc)
         out[f"F{suffix}"], out[f"Fc{suffix}"], out[f"I{suffix}"], out[f"P{suffix}"], out[f"R{suffix}"] = f, fc, i, p, p * i
+    if scale is not None and "sum_score" in out:
+        pos = out["articles_total"].where(out["articles_total"] > 0)
+        out["S_scale"] = scale
+        for sfx in ("", "_nt", "_fin"):
+            out[f"S{sfx}"] = (scale * out[f"sum_score{sfx}"] / pos).fillna(0)
     int_cols = ["articles_total", "n_relevant", "n_relevant_nt", *(f"n_threat{k}{x}" for x in ("", "_nt") for k in range(4))]
     out[int_cols] = out[int_cols].astype(int)
     return out
@@ -111,22 +143,36 @@ def main() -> None:
     ap.add_argument("--lambda-third", type=float, default=0.5, help="weight of third-country-lesson articles")
     ap.add_argument("--no-scope", action="store_true", help="ignore the scope multiplier (v = type weight)")
     ap.add_argument("--no-tone", action="store_true", help="ignore the tone and lesson grids (c = 1, m = 1: the srus-v1 index)")
+    ap.add_argument("--grades", type=Path, default=PROC / "sanction_risk_grades.csv",
+                    help="bin scores from grade_sanction_risk.py (adds the S columns; skipped if the file is missing)")
+    ap.add_argument("--base", type=int, nargs=2, default=(2010, 2019), metavar=("FROM", "TO"),
+                    help="years whose mean monthly S is set to 100")
     a = ap.parse_args()
     for path in (a.scores, a.monthly):
         if not path.exists():
             raise SystemExit(f"{path} not found: run scripts/score_sanction_risk.py / monthly_usa_mentions.py first.")
-    d = prepare(pd.read_csv(a.scores), use_scope=not a.no_scope, use_tone=not a.no_tone)
+    grades = pd.read_csv(a.grades).set_index("article_id")["score"] if a.grades.exists() else None
+    d = prepare(pd.read_csv(a.scores), use_scope=not a.no_scope, use_tone=not a.no_tone, grades=grades)
     d["month"] = d["date"].str[:7]
     d["week_start"] = week_start(d["date"])
-    monthly = aggregate(d, "month", pd.read_csv(a.monthly).set_index("month")["articles_total"], a.kappa, a.lambda_third)
+    scale = None
+    if grades is not None:
+        n_missing = int((~d["article_id"].isin(grades.index)).sum())
+        if n_missing:
+            print(f"Warning: {n_missing} relevant articles have no grade (counted as 0): run grade_sanction_risk.py again.")
+        monthly = aggregate(d, "month", pd.read_csv(a.monthly).set_index("month")["articles_total"], a.kappa, a.lambda_third)
+        scale = score_scale(monthly, tuple(a.base))
+    else:
+        print(f"{a.grades} not found: the bin-score index S is not written (run scripts/grade_sanction_risk.py).")
+    monthly = aggregate(d, "month", pd.read_csv(a.monthly).set_index("month")["articles_total"], a.kappa, a.lambda_third, scale)
     monthly.to_csv(a.monthly_out)
-    msg = f"{len(d)} relevant articles (lambda {a.lambda_third}, kappa {a.kappa}). Wrote {a.monthly_out} ({len(monthly)} months)"
+    msg = f"{len(d)} relevant articles (lambda {a.lambda_third}, kappa {a.kappa}{f', S_scale {scale:.2f}' if scale else ''}). Wrote {a.monthly_out} ({len(monthly)} months)"
     if a.weekly.exists():
-        weekly = aggregate(d, "week_start", pd.read_csv(a.weekly).set_index("week_start")["articles_total"], a.kappa, a.lambda_third)
+        weekly = aggregate(d, "week_start", pd.read_csv(a.weekly).set_index("week_start")["articles_total"], a.kappa, a.lambda_third, scale)
         weekly.to_csv(a.weekly_out)
         msg += f", {a.weekly_out} ({len(weekly)} weeks)"
     if a.daily.exists():
-        daily = aggregate(d, "date", pd.read_csv(a.daily).set_index("date")["articles_total"], a.kappa, a.lambda_third)
+        daily = aggregate(d, "date", pd.read_csv(a.daily).set_index("date")["articles_total"], a.kappa, a.lambda_third, scale)
         daily.to_csv(a.daily_out)
         msg += f", {a.daily_out} ({len(daily)} days)"
     print(msg)

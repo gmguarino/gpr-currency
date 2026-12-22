@@ -2,14 +2,16 @@
 
 1. uv run python scripts/sanction_risk_label_sample.py            # writes data/processed/sanction_risk_label_sample.csv
    Stratified random sample (default 400, fixed seed) of the scored articles, strata = relevant x threat level, with
-   blank columns relevant / threat / types / scope / tone / future_reach to fill in by hand (relevant: true/false;
+   blank columns relevant / threat / types / scope / tone / future_reach / score_bin to fill in by hand (relevant: true/false;
    threat 0-3; types: ';'-separated from the type list; scope: firm/sector/economy; tone: dismissive/neutral/warning/
-   alarmed; future_reach: firm/sector/economy). Model answers are withheld to avoid anchoring.
+   alarmed; future_reach: firm/sector/economy; score_bin: 1-5 = the bin 0-0.2 ... 0.8-1.0 of the sanction-risk scale you would
+   give the article, see GRADE_RUBRIC). Model answers are withheld to avoid anchoring.
 2. fill the CSV in (relevant = false rows need no other field)
 3. uv run python scripts/sanction_risk_label_sample.py --evaluate
    Agreement with the model: accuracy of relevant, accuracy / Cohen's kappa (plain and quadratic-weighted) of threat,
    per-type precision / recall, scope, tone (also quadratic-weighted kappa) and future_reach accuracy (on articles both call relevant
-   and the hand label is filled in; needs scores from srus-v2).
+   and the hand label is filled in; needs scores from srus-v2). With --grades (grade_sanction_risk.py output) also the bin of the
+   model's 0-1 score against score_bin: accuracy, within one bin, quadratic-weighted kappa and Spearman.
 """
 
 import argparse
@@ -18,10 +20,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from sanction_risk_common import TONES, TYPES
+from sanction_risk_common import TONES, TYPES, score_bin
 
 PROC = Path("data/processed")
-LABELS = ["relevant", "threat", "types", "scope", "tone", "future_reach"]
+LABELS = ["relevant", "threat", "types", "scope", "tone", "future_reach", "score_bin"]
 
 
 def stratified_sample(scores: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
@@ -57,7 +59,22 @@ def _types(s) -> set[str]:
     return {t.strip() for t in str(s).split(";") if t.strip()} if isinstance(s, str) else set()
 
 
-def evaluate(sample: pd.DataFrame, scores: pd.DataFrame) -> None:
+def evaluate_grades(both: pd.DataFrame, grades: pd.DataFrame) -> None:
+    """Hand bin (1-5) against the bin of the model's 0-1 score, on the articles both call relevant."""
+    if "score_bin" not in both or both["score_bin"].isna().all():
+        print("score_bin: not hand-labelled, skipped")
+        return
+    x = both.dropna(subset=["score_bin"]).merge(grades[["article_id", "score"]], on="article_id")
+    if x.empty:
+        print("score_bin: none of the labelled articles has a grade yet")
+        return
+    hand, model = x["score_bin"].astype(int), x["score"].map(score_bin)
+    print(f"score bin (n={len(x)}): accuracy {(hand == model).mean():.3f}, within one bin {((hand - model).abs() <= 1).mean():.3f}, "
+          f"quadratic-weighted kappa {cohen_kappa(hand, model, 'quadratic'):.3f}, Spearman {hand.corr(x['score'], method='spearman'):.3f}")
+    print("mean model score by hand bin:", x.groupby(hand)["score"].mean().round(2).to_dict())
+
+
+def evaluate(sample: pd.DataFrame, scores: pd.DataFrame, grades: pd.DataFrame | None = None) -> None:
     lab = sample.dropna(subset=["relevant"]).copy()
     lab["relevant"] = lab["relevant"].astype(str).str.lower().isin(["true", "1", "yes", "y"])
     m = lab.merge(scores, on="article_id", suffixes=("_hand", "_model"))
@@ -86,6 +103,8 @@ def evaluate(sample: pd.DataFrame, scores: pd.DataFrame) -> None:
             a, b = x["tone_hand"].map(TONES.index), x["tone_model"].map(TONES.index)
             line += f", kappa {cohen_kappa(a, b):.3f}, quadratic-weighted kappa {cohen_kappa(a, b, 'quadratic'):.3f}"
         print(line)
+    if grades is not None:
+        evaluate_grades(both, grades)
     th, tm = both["types_hand"].map(_types), both["types_model"].map(_types)
     print("type            precision  recall  (hand n)")
     for t in TYPES:
@@ -100,6 +119,7 @@ def evaluate(sample: pd.DataFrame, scores: pd.DataFrame) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--scores", type=Path, default=PROC / "sanction_risk_scores.csv")
+    ap.add_argument("--grades", type=Path, default=PROC / "sanction_risk_grades.csv", help="bin scores, used by --evaluate if present")
     ap.add_argument("--inputs", type=Path, default=PROC / "gpr_inputs.jsonl", help="excerpts")
     ap.add_argument("--sample", type=Path, default=PROC / "sanction_risk_label_sample.csv")
     ap.add_argument("--n", type=int, default=400)
@@ -114,7 +134,7 @@ def main() -> None:
     if a.evaluate:
         if not a.sample.exists():
             raise SystemExit(f"{a.sample} not found: create it first (run without --evaluate).")
-        evaluate(pd.read_csv(a.sample, dtype=str), scores)
+        evaluate(pd.read_csv(a.sample, dtype=str), scores, pd.read_csv(a.grades) if a.grades.exists() else None)
         return
     if a.sample.exists():
         raise SystemExit(f"{a.sample} already exists (it may hold your labels): move it away to draw a new sample.")
